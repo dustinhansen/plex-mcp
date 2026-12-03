@@ -407,6 +407,24 @@ falling back to the URL, because the fallback could not tell an older Tautulli
 from a wrong key or a bad request, and each time it ran it would put the key
 back in the URL.
 
+### Other services
+
+plex-mcp talks to a service besides Plex only when that service's data is about
+this server's items, named by ratingKey. We made this decision because the
+tools here work by handing a ratingKey from one to the next, and a tool whose
+results carry none can't join that chain. Tautulli passes the rule. Every play
+it records is a play on this server, and `tautulli_history` filters and returns
+plays by ratingKey, so a play it lists goes straight into `get_item`. The same
+rule keeps out a service with its own record of your watching or listening,
+and one that names titles by an outside id such as a TMDB id, because nothing
+either one returns has a ratingKey. A service like that fits better as its
+own MCP server, which your client can run next to this one.
+
+If a service you run keeps its data by ratingKey and you'd like tools for it
+here, please open a
+[feature request issue](https://github.com/dustinhansen/plex-mcp/issues/new?template=feature_request.yml)
+and tell us which service it is and what you'd ask it.
+
 ### Watchlist
 
 The watchlist takes library items only. We made this decision because any

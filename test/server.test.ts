@@ -190,7 +190,7 @@ test("MCP tools: random_pick names detail's fields as examples and states no cap
 // so every tool states all four.
 const MUTATING_TOOLS = ["set_watched", "rate_item", "manage_playlist", "manage_collection", "manage_watchlist", "scan_library", "play_item"];
 const DESTRUCTIVE_TOOLS = ["manage_playlist", "manage_collection"];
-// set_watched is left out: marking watched scrobbles, so a repeat records another play.
+// set_watched is left out: a repeat mark-watched sends Plex another scrobble.
 const IDEMPOTENT_WRITES = ["rate_item", "manage_watchlist"];
 
 test("MCP protocol: every tool carries a title and all four annotations", async () => {

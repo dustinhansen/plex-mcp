@@ -22,9 +22,7 @@
 import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -32,7 +30,6 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { checkEmittedArtifact } from "@dustinhansen/mcp-kit";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const packageName = (JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { name: string }).name;
 const MCP_INIT = {
   protocolVersion: "2025-03-26",
   capabilities: {},
@@ -92,48 +89,37 @@ async function exerciseInstalledCli(node: string, entry: string) {
   await connectStdio(node, entry);
 }
 
-/** Install a tarball into a new directory for each target Node and exercise
- * the installed CLI. This is the release checklist's check of a tarball
- * already packed, under Node binaries other than the running one, which
- * mcp-kit's emitted-artifact check does not take.
- *
- * The tarball's own dependency ranges (e.g. the SDK's `zod` range) are wider
- * than this project's, so a lockfile-less resolution of the packed tree can
- * legitimately pick versions our own `npm ci` never fetched, and an
- * `--offline` install of a tarball would then hit ENOTCACHED even on a fully
- * warm cache. Warm the cache with one online install first, then repeat the
- * install `--offline` into a clean directory: the second install must resolve
- * to the same versions and satisfy itself entirely from that warm cache,
- * which is what actually proves the packed artifact installs reproducibly. */
-export async function verifyPackedArtifact({ tarball, nodes, npm = "npm" }: { tarball: string; nodes: NodeTarget[]; npm?: string }) {
+/** Install `tarball`, or a tarball packed from this checkout when none is
+ * given, with mcp-kit's emitted-artifact check, and run the installed CLI
+ * under `node`, or under the running Node when `node` is not given. The check
+ * also fails on an entry point package.json names that the packed package
+ * lacks. */
+async function checkPackedCli({ tarball, node }: { tarball?: string; node?: string } = {}) {
+  const violations = await checkEmittedArtifact({
+    root: repoRoot,
+    tarball,
+    node,
+    run: (installed) => exerciseInstalledCli(installed.node, join(installed.packageDir, "dist", "index.js")),
+  });
+  if (violations.length > 0) throw new Error(violations.join("\n"));
+}
+
+/** The release checklist's check of a tarball already packed, once for each
+ * target Node. Each binary has to report the major it was passed under, so a
+ * `--node24` that is really Node 22 fails instead of passing as 24. */
+export async function verifyPackedArtifact({ tarball, nodes }: { tarball: string; nodes: NodeTarget[] }) {
   if (!tarball) throw new Error("--tarball is required");
   if (!Array.isArray(nodes) || nodes.length === 0) throw new Error("at least one Node target is required");
   const absoluteTarball = resolve(tarball);
-  const installArgs = ["--omit=dev", "--ignore-scripts", "--no-package-lock", "--no-save"];
   for (const { major, path } of nodes) {
     if (nodeMajor(path) !== major) throw new Error(`${path} is not Node ${major}`);
-    const warmDir = mkdtempSync(join(tmpdir(), `plex-mcp-artifact-node${major}-warm-`));
-    const installDir = mkdtempSync(join(tmpdir(), `plex-mcp-artifact-node${major}-`));
-    try {
-      command(npm, ["install", ...installArgs, "--prefix", warmDir, absoluteTarball]);
-      command(npm, ["install", "--offline", ...installArgs, "--prefix", installDir, absoluteTarball]);
-      await exerciseInstalledCli(path, join(installDir, "node_modules", ...packageName.split("/"), "dist", "index.js"));
-    } finally {
-      rmSync(warmDir, { recursive: true, force: true });
-      rmSync(installDir, { recursive: true, force: true });
-    }
+    await checkPackedCli({ tarball: absoluteTarball, node: path });
   }
 }
 
-/** Pack this checkout and verify the tarball on the running Node, with
- * mcp-kit's emitted-artifact check, which also fails on an entry point
- * package.json names that the packed package lacks. */
+/** Pack this checkout and verify the tarball on the running Node. */
 export async function verifyCheckoutPack() {
-  const violations = await checkEmittedArtifact({
-    root: repoRoot,
-    run: ({ packageDir }) => exerciseInstalledCli(process.execPath, join(packageDir, "dist", "index.js")),
-  });
-  if (violations.length > 0) throw new Error(violations.join("\n"));
+  await checkPackedCli();
 }
 
 function fixtureResponse(pathname: string) {

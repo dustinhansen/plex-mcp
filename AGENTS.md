@@ -28,7 +28,10 @@ summary and a `duration_ms` well under a normal full run.
 ## Rules
 
 - **Two runtime dependencies.** `@modelcontextprotocol/sdk` and `zod` are the
-  only entries in `dependencies`. A new one needs a strong case.
+  only entries in `dependencies`. A new one needs a strong case. The build
+  checks come from `@dustinhansen/mcp-kit`, a dev dependency.
+  `test/build/mcp-kit.test.ts` runs them with this repo's paths, and a change
+  to a check's rules goes to the kit, not here.
 - **Nothing mutates media.** No code path deletes, moves, renames or edits
   media files or metadata. Every write names its targets explicitly. See the
   README's [Safety model](README.md#safety-model).
@@ -37,11 +40,11 @@ summary and a `duration_ms` well under a normal full run.
   pass a fake one. Tool tests may fake the client above it instead.
 - **Comments explain the code, never its history.** No ticket numbers, past
   versions, migrations or dated "verified" notes. Keep the fact and drop the
-  story. `test/build/narration.test.ts` fails on the common markers.
+  story. mcp-kit's narration check fails on the common markers.
 - **Docs are plain and first person.** A decision says who made it, the
   stock words of generated prose stay out, and a date goes only in a
   CHANGELOG heading (an MCP protocol revision is a name, not a date).
-  `test/build/doc-voice.test.ts` lists the patterns and fails on them. It
+  mcp-kit's doc-voice check lists the patterns and fails on them. It
   reads the issue forms under `.github/ISSUE_TEMPLATE/` too, because they're
   public text in the project's voice and the first thing a bug reporter reads.
   It reads the `description` strings in `package.json` and `server.json` and

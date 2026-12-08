@@ -13,71 +13,21 @@
 // published, so it has to agree with the version: a 0.9.1-rc.1 released as
 // final would become the version every `npx` and `docker pull` gets.
 //
+// The check is mcp-kit's release-tag check, which also holds server.json's
+// name to package.json's mcpName and the Dockerfile's registry label. It reads
+// the dev dependencies, so the job runs `npm ci` first.
+//
 // Exits 1 listing every disagreement, or 0 printing the version.
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkReleaseTag } from "@dustinhansen/mcp-kit";
 
-const IMAGE = "ghcr.io/dustinhansen/plex-mcp";
-
-interface VersionedPackage {
-  registryType?: string;
-  identifier?: string;
-  version?: string;
-}
-
-// The parsed package.json, package-lock.json and server.json.
-export interface ReleaseFiles {
-  pkg: { version?: string };
-  lock: { version?: string; packages?: Record<string, { version?: string } | undefined> };
-  server: { version?: string; packages?: VersionedPackage[] };
-}
-
-// Every version field, as a label and the value the files hold for it.
-function versionFields({ pkg, lock, server }: ReleaseFiles): Array<[label: string, value: string | undefined]> {
-  const npm = server.packages?.find((entry) => entry.registryType === "npm");
-  const oci = server.packages?.find((entry) => entry.registryType === "oci");
-  const ociTag = oci?.identifier?.startsWith(`${IMAGE}:v`) ? oci.identifier.slice(`${IMAGE}:v`.length) : oci?.identifier;
-  return [
-    ["package.json version", pkg.version],
-    ["package-lock.json version", lock.version],
-    ['package-lock.json packages[""].version', lock.packages?.[""]?.version],
-    ["server.json version", server.version],
-    ["server.json npm package version", npm?.version],
-    [`server.json image tag (${IMAGE}:v…)`, ociTag],
-  ];
-}
-
-export function releaseTagViolations(tag: string, prerelease: string, files: ReleaseFiles) {
-  const violations: string[] = [];
-  if (!/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(tag)) {
-    violations.push(`tag "${tag}" is not v<semver>`);
-  }
-  const version = tag.replace(/^v/, "");
-  for (const [label, value] of versionFields(files)) {
-    if (value !== version) violations.push(`${label} is "${value}", not "${version}" from tag "${tag}"`);
-  }
-  if (prerelease !== "true" && prerelease !== "false") {
-    violations.push(`the release's prerelease flag is "${prerelease}", not "true" or "false"`);
-  } else if (version.includes("-") !== (prerelease === "true")) {
-    violations.push(
-      prerelease === "true"
-        ? `the release is marked prerelease but "${version}" has no prerelease part`
-        : `"${version}" is a prerelease version but the release is not marked prerelease`,
-    );
-  }
-  return violations;
-}
-
-export function readFiles(root: string): ReleaseFiles {
-  const read = (name: string): unknown => JSON.parse(readFileSync(join(root, name), "utf8"));
-  return { pkg: read("package.json"), lock: read("package-lock.json"), server: read("server.json") } as ReleaseFiles;
-}
+/** The image name without its tag, which server.json's oci entry has to use. */
+export const IMAGE = "ghcr.io/dustinhansen/plex-mcp";
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [tag = "", prerelease = ""] = process.argv.slice(2);
-  const violations = releaseTagViolations(tag, prerelease, readFiles(fileURLToPath(new URL("..", import.meta.url))));
+  const violations = checkReleaseTag({ root: fileURLToPath(new URL("..", import.meta.url)), tag, prerelease, image: IMAGE });
   if (violations.length > 0) {
     for (const violation of violations) console.error(`verify: ${violation}`);
     process.exit(1);

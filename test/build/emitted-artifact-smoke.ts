@@ -4,8 +4,9 @@
  * They deliberately live outside the package: running either command
  * never publishes, deploys, dispatches, or changes the production entrypoint.
  *
- * Checkout example (packs this checkout's built dist/ and installs it on the
- * running Node; `npm run test:artifact` builds first and runs this):
+ * Checkout example (mcp-kit's emitted-artifact check: packs this checkout's
+ * built dist/, installs it on the running Node and starts the installed CLI;
+ * `npm run test:artifact` builds first and runs this):
  *   node test/build/emitted-artifact-smoke.ts checkout
  *
  * Package example (each --nodeNN is optional; at least one is required):
@@ -28,6 +29,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { checkEmittedArtifact } from "@dustinhansen/mcp-kit";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const packageName = (JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as { name: string }).name;
@@ -82,17 +84,27 @@ interface NodeTarget {
   path: string;
 }
 
+/** Check that the installed CLI prints a semver version and serves the read
+ * tool surface over stdio on the Node at `node`. */
+async function exerciseInstalledCli(node: string, entry: string) {
+  const version = command(node, [entry, "--version"]);
+  assert.match(version, /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/, "installed CLI prints a semver version");
+  await connectStdio(node, entry);
+}
+
 /** Install a tarball into a new directory for each target Node and exercise
- * the installed CLI.
+ * the installed CLI. This is the release checklist's check of a tarball
+ * already packed, under Node binaries other than the running one, which
+ * mcp-kit's emitted-artifact check does not take.
  *
  * The tarball's own dependency ranges (e.g. the SDK's `zod` range) are wider
  * than this project's, so a lockfile-less resolution of the packed tree can
- * legitimately pick versions our own `npm ci` never fetched — an `--offline`
- * install of a tarball would then hit ENOTCACHED even on a fully warm cache.
- * Warm the cache with one online install first, then repeat the install
- * `--offline` into a clean directory: the second install must resolve to the
- * same versions and satisfy itself entirely from that warm cache, which is
- * what actually proves the packed artifact installs reproducibly. */
+ * legitimately pick versions our own `npm ci` never fetched, and an
+ * `--offline` install of a tarball would then hit ENOTCACHED even on a fully
+ * warm cache. Warm the cache with one online install first, then repeat the
+ * install `--offline` into a clean directory: the second install must resolve
+ * to the same versions and satisfy itself entirely from that warm cache,
+ * which is what actually proves the packed artifact installs reproducibly. */
 export async function verifyPackedArtifact({ tarball, nodes, npm = "npm" }: { tarball: string; nodes: NodeTarget[]; npm?: string }) {
   if (!tarball) throw new Error("--tarball is required");
   if (!Array.isArray(nodes) || nodes.length === 0) throw new Error("at least one Node target is required");
@@ -105,10 +117,7 @@ export async function verifyPackedArtifact({ tarball, nodes, npm = "npm" }: { ta
     try {
       command(npm, ["install", ...installArgs, "--prefix", warmDir, absoluteTarball]);
       command(npm, ["install", "--offline", ...installArgs, "--prefix", installDir, absoluteTarball]);
-      const entry = join(installDir, "node_modules", ...packageName.split("/"), "dist", "index.js");
-      const version = command(path, [entry, "--version"]);
-      assert.match(version, /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/, "installed CLI prints a semver version");
-      await connectStdio(path, entry);
+      await exerciseInstalledCli(path, join(installDir, "node_modules", ...packageName.split("/"), "dist", "index.js"));
     } finally {
       rmSync(warmDir, { recursive: true, force: true });
       rmSync(installDir, { recursive: true, force: true });
@@ -116,19 +125,15 @@ export async function verifyPackedArtifact({ tarball, nodes, npm = "npm" }: { ta
   }
 }
 
-/** Pack this checkout and verify the tarball on the running Node. */
+/** Pack this checkout and verify the tarball on the running Node, with
+ * mcp-kit's emitted-artifact check, which also fails on an entry point
+ * package.json names that the packed package lacks. */
 export async function verifyCheckoutPack() {
-  const output = mkdtempSync(join(tmpdir(), "plex-mcp-pack-"));
-  try {
-    // --ignore-scripts packs the dist/ the caller already built. Without it
-    // npm runs prepack, which is `rm -rf dist && tsc`, and rebuilds it.
-    const packed = command("npm", ["pack", "--ignore-scripts", "--json", "--pack-destination", output], { cwd: repoRoot });
-    const [{ filename }] = JSON.parse(packed) as Array<{ filename: string }>;
-    const major = Number(process.versions.node.split(".")[0]);
-    await verifyPackedArtifact({ tarball: join(output, filename), nodes: [{ major, path: process.execPath }] });
-  } finally {
-    rmSync(output, { recursive: true, force: true });
-  }
+  const violations = await checkEmittedArtifact({
+    root: repoRoot,
+    run: ({ packageDir }) => exerciseInstalledCli(process.execPath, join(packageDir, "dist", "index.js")),
+  });
+  if (violations.length > 0) throw new Error(violations.join("\n"));
 }
 
 function fixtureResponse(pathname: string) {

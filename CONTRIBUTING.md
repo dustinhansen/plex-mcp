@@ -65,7 +65,8 @@ npm run smoke     # build, then live checks against a real server (needs PLEX_UR
 
 Every test lives under `test/` and is TypeScript that Node runs directly,
 against the built `dist/`. Unit tests sit at the top. The checks on the build,
-workflows and release files are in `test/build/`, and the compile-only type
+workflows and release files are in `test/build/` (most of them run from the
+`@dustinhansen/mcp-kit` dev dependency), and the compile-only type
 fixtures are in `test/types/`. Tests use `node:test` and `node:assert/strict`
 with no test framework, and mock Plex by injecting a `fetch`. New behavior
 should come with a test. Follow whatever the nearest existing test file does.

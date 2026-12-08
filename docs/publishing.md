@@ -588,7 +588,7 @@ deleted `documentation`, `question` and `accessibility` with `bug` and
 `good first issue` because they invite work I am not asking for. `duplicate`
 and `wontfix` stay because they say how an issue closed, which no form can.
 
-`test/build/issue-forms.test.ts` fails if a form names a label that this
+`test/build/mcp-kit.test.ts` fails if a form names a label that this
 section doesn't create and GitHub doesn't ship, and also if it names a default
 that this section deletes.
 

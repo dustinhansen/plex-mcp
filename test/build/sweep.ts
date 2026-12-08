@@ -39,3 +39,40 @@ export function matchingLines(path: string, source: string, matches: (line: stri
 export function sweepTree(files: readonly string[], matches: (line: string) => boolean): LineHit[] {
   return files.flatMap((path) => matchingLines(path, readFileSync(join(repoRoot, path), "utf8"), matches));
 }
+
+// Any indent, so a fence nested under a list item counts too.
+const FENCE = /^\s*(`{3,}|~{3,})/;
+
+/** One fenced code block: its body's 0-based line indexes, fences excluded. */
+export interface FencedBlock {
+  body: number[];
+}
+
+/**
+ * The fenced code blocks in `lines`. `fenced[i]` is true for every line that
+ * is a fence or inside one, and `unclosed` is the 1-based line of a fence that
+ * never closes (0 when every fence closes). A fence closes only on a bare
+ * marker of its own kind at least as long as the one that opened it.
+ */
+export function fencedBlocks(lines: readonly string[]): { blocks: FencedBlock[]; fenced: boolean[]; unclosed: number } {
+  const blocks: FencedBlock[] = [];
+  const fenced: boolean[] = [];
+  let fence = "";
+  let opened = 0;
+  lines.forEach((line, i) => {
+    const marker = FENCE.exec(line)?.[1];
+    if (!fence) {
+      fenced.push(Boolean(marker));
+      if (marker) {
+        fence = marker;
+        opened = i + 1;
+        blocks.push({ body: [] });
+      }
+      return;
+    }
+    fenced.push(true);
+    if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = "";
+    else blocks[blocks.length - 1].body.push(i);
+  });
+  return { blocks, fenced, unclosed: fence ? opened : 0 };
+}

@@ -18,7 +18,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { repoRoot, trackedFiles } from "./sweep.ts";
+import { fencedBlocks, repoRoot, trackedFiles } from "./sweep.ts";
 
 const TELLS: Array<[tell: string, pattern: RegExp]> = [
   ["a passive decision", /\b(?:was|were|been)\s+(?:rejected|considered|chosen|decided)\b|\bit was decided\b/gi],
@@ -64,31 +64,12 @@ const DATES = [
 
 const EM_DASH = "\u2014";
 
-// Any indent, so a fence nested under a list item counts too.
-const FENCE = /^\s*(`{3,}|~{3,})/;
-
 // The file's lines with fenced code blanked out and inline code spans
 // replaced by a space, plus the line of a fence that never closes.
 function proseLines(lines: string[]) {
-  const prose: string[] = [];
-  let fence = "";
-  let opened = 0;
-  lines.forEach((line, i) => {
-    const marker = FENCE.exec(line)?.[1];
-    if (!fence) {
-      if (marker) {
-        fence = marker;
-        opened = i + 1;
-        prose.push("");
-      } else {
-        prose.push(line.replace(/`[^`]*`/g, " "));
-      }
-      return;
-    }
-    if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = "";
-    prose.push("");
-  });
-  return { prose, unclosed: fence ? opened : 0 };
+  const { fenced, unclosed } = fencedBlocks(lines);
+  const prose = lines.map((line, i) => (fenced[i] ? "" : line.replace(/`[^`]*`/g, " ")));
+  return { prose, unclosed };
 }
 
 // Matches of `pattern` that start on this line, reading on into the next.

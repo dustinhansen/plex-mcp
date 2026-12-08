@@ -5,6 +5,12 @@
 - The `set_watched` description no longer says marking watched records a
   play. A mark changes `viewCount` and `lastViewedAt`, but adds no play to
   `watch_history`.
+- The `.env` blocks in the README and `docs/docker.md` are plain
+  `KEY=value` lines. They used to set `MCP_PATH_SECRET` to
+  `$(openssl rand -hex 32)`, which neither compose nor
+  `docker run --env-file` runs, so the server got the literal text and
+  refused to start. They also put a comment after each value, and
+  `--env-file` kept that comment in the value.
 
 ## 0.10.0 — 2026-11-06
 

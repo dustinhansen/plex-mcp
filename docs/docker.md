@@ -31,8 +31,11 @@ or a repo):
 
 ```sh
 PLEX_URL=http://<plex-host>:32400
-PLEX_TOKEN=<token>                        # from `npx @dustinhansen/plex-mcp login`
-MCP_PATH_SECRET=$(openssl rand -hex 32)   # the endpoint's only auth, so treat it as a password
+# From `npx @dustinhansen/plex-mcp login`
+PLEX_TOKEN=<token>
+# Paste in the output of `openssl rand -hex 32`. It is the endpoint's only
+# auth, so treat it as a password.
+MCP_PATH_SECRET=<secret>
 ```
 
 Check it: `curl http://127.0.0.1:8627/health` → `ok`. The MCP endpoint is

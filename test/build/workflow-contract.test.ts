@@ -396,6 +396,34 @@ function verifyViolations(dir: string) {
   return violations;
 }
 
+// setup-node turns on an npm cache by itself when package.json names a
+// packageManager (top level or under devEngines), unless the step sets
+// package-manager-cache: false. So the release jobs that install from the
+// lockfile, verify and npm, set it on every setup-node step, and adding that
+// field to package.json cannot bring a cache into either. verifyViolations
+// catches an explicit cache: key.
+const NO_SETUP_NODE_CACHE = "package-manager-cache: false";
+const UNCACHED_JOBS = ["verify", "npm"];
+
+function setupNodeCacheViolations(dir: string) {
+  if (!workflowFiles(dir).includes(RELEASE)) return [`there is no ${RELEASE}`];
+  const jobs = jobBlocks(readFileSync(join(dir, RELEASE), "utf8"));
+  const violations: string[] = [];
+  for (const name of UNCACHED_JOBS) {
+    const job = jobs.find((candidate) => candidate.name === name);
+    if (!job) {
+      violations.push(`${RELEASE} has no ${name} job`);
+      continue;
+    }
+    const steps = jobSegments(job.body).steps.map((step) => stepLines(step).map(withoutComment));
+    const setupNode = steps.filter((step) => step.some((line) => /^uses:\s*["']?actions\/setup-node@/.test(line)));
+    if (setupNode.some((step) => !step.includes(NO_SETUP_NODE_CACHE))) {
+      violations.push(`${RELEASE} job "${name}" runs setup-node without ${NO_SETUP_NODE_CACHE}`);
+    }
+  }
+  return violations;
+}
+
 // ci.yml's server-json job asks the registry to validate server.json with the
 // same mcp-publisher release.yml publishes with: one version's verdict says
 // little about another's. So the job runs validate in a step that can neither
@@ -472,6 +500,10 @@ test("release.yml stages the npm version and holds the registry job for approval
 
 test("release.yml's verify job installs with no install scripts or cache before its check", () => {
   assert.deepEqual(verifyViolations(workflowsDir), []);
+});
+
+test("release.yml's verify and npm jobs turn off setup-node's automatic cache", () => {
+  assert.deepEqual(setupNodeCacheViolations(workflowsDir), []);
 });
 
 test("ci.yml validates server.json with the mcp-publisher release.yml publishes with", () => {
@@ -752,6 +784,35 @@ const RELEASE_MUTATIONS: Mutation[] = [
     "          node-version: 22\n          cache: npm\n",
     verifyViolations,
     `${RELEASE} job "verify" restores a dependency cache`,
+  ],
+  // setup-node's automatic cache, off in both jobs that install.
+  [
+    "the verify job's setup-node drops package-manager-cache: false",
+    `          node-version: 22\n          ${NO_SETUP_NODE_CACHE}\n`,
+    "          node-version: 22\n",
+    setupNodeCacheViolations,
+    `${RELEASE} job "verify" runs setup-node without ${NO_SETUP_NODE_CACHE}`,
+  ],
+  [
+    "the verify job's setup-node turns its automatic cache on",
+    `          node-version: 22\n          ${NO_SETUP_NODE_CACHE}\n`,
+    "          node-version: 22\n          package-manager-cache: true\n",
+    setupNodeCacheViolations,
+    `${RELEASE} job "verify" runs setup-node without ${NO_SETUP_NODE_CACHE}`,
+  ],
+  [
+    "the npm job's setup-node drops package-manager-cache: false",
+    `          registry-url: https://registry.npmjs.org\n          ${NO_SETUP_NODE_CACHE}\n`,
+    "          registry-url: https://registry.npmjs.org\n",
+    setupNodeCacheViolations,
+    `${RELEASE} job "npm" runs setup-node without ${NO_SETUP_NODE_CACHE}`,
+  ],
+  [
+    "the npm job's setup-node comments out package-manager-cache: false",
+    `          registry-url: https://registry.npmjs.org\n          ${NO_SETUP_NODE_CACHE}\n`,
+    `          registry-url: https://registry.npmjs.org\n          # ${NO_SETUP_NODE_CACHE}\n`,
+    setupNodeCacheViolations,
+    `${RELEASE} job "npm" runs setup-node without ${NO_SETUP_NODE_CACHE}`,
   ],
   // The write-scope allowlist, both ways round.
   [

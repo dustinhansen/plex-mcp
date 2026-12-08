@@ -36,9 +36,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # setup-node turns on an npm cache by itself once package.json names a
+      # packageManager (top level or under devEngines), so this job turns it
+      # off by name.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22
+          package-manager-cache: false
       # The check comes from the mcp-kit dev dependency. The install runs no
       # package's install scripts and uses no dependency cache, since every
       # later job trusts what this one passed.
@@ -66,10 +70,12 @@ jobs:
           persist-credentials: false
       # Node 24 ships an npm new enough for trusted publishing and npm stage.
       # No dependency cache: a publishing job installs from the lockfile alone.
+      # The cache is off by name, as in the verify job.
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+          package-manager-cache: false
       - name: Check npm can stage through OIDC
         run: |
           IFS=. read -r major minor _ <<< "$(npm --version)"

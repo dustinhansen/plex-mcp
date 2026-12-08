@@ -11,6 +11,13 @@
   `docker run --env-file` runs, so the server got the literal text and
   refused to start. They also put a comment after each value, and
   `--env-file` kept that comment in the value.
+- The lockfile moves `hono` to 4.13.24, `@hono/node-server` to 2.1.11 and
+  `cross-spawn` to 7.1.2, which clears the advisories `npm audit` reported
+  against the versions the lockfile held. plex-mcp loads both hono packages
+  on every start (the SDK's HTTP transport imports them), but it never
+  reaches `cross-spawn`. The container image installs from the lockfile,
+  so it picks these up. Installing plex-mcp from npm already gets the
+  fixed versions, because the SDK's ranges allow them.
 
 ## 0.10.0 — 2026-11-06
 

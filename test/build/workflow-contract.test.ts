@@ -362,6 +362,40 @@ function stagingViolations(dir: string) {
   return violations;
 }
 
+// The verify job runs mcp-kit's release-tag check, and every later job trusts
+// what it passed. The kit is a dev dependency, so the job installs from the
+// lockfile before the check, with no install scripts and no dependency cache:
+// a package's install script would otherwise run in the job the publishing
+// jobs rely on.
+// The install step's line as it sits in the file, indent and all, so the
+// mutations below can use it as an anchor.
+const VERIFY_INSTALL = "      - run: npm ci --ignore-scripts";
+const VERIFY_CHECK = 'node scripts/verify-release-tag.ts "$TAG" "$PRERELEASE"';
+// A cache key in block or inline form, or a cache action.
+const CACHE = /(^|[{,]\s*)["']?cache["']?\s*:|actions\/cache[@/]/;
+
+function verifyViolations(dir: string) {
+  if (!workflowFiles(dir).includes(RELEASE)) return [`there is no ${RELEASE}`];
+  const verify = jobBlocks(readFileSync(join(dir, RELEASE), "utf8")).find(({ name }) => name === "verify");
+  if (!verify) return [`${RELEASE} has no verify job`];
+  const steps = jobSegments(verify.body).steps.map((step) => step.map(withoutComment));
+  const violations: string[] = [];
+  const install = steps.findIndex((step) => step.includes(VERIFY_INSTALL.trim()));
+  const check = steps.findIndex((step) => step.some((line) => line.endsWith(VERIFY_CHECK)));
+  if (install === -1) violations.push(`${RELEASE} job "verify" does not run npm ci --ignore-scripts`);
+  if (check === -1) violations.push(`${RELEASE} job "verify" does not run scripts/verify-release-tag.ts`);
+  if (install !== -1 && check !== -1 && install > check) {
+    violations.push(`${RELEASE} job "verify" installs its dependencies after the check`);
+  }
+  if (steps.some((step) => step.some((line) => /\bnpm (ci|install|i)\b/.test(line) && !line.includes("--ignore-scripts")))) {
+    violations.push(`${RELEASE} job "verify" runs an install that runs install scripts`);
+  }
+  if (steps.some((step) => step.some((line) => CACHE.test(line)))) {
+    violations.push(`${RELEASE} job "verify" restores a dependency cache`);
+  }
+  return violations;
+}
+
 // ci.yml's server-json job asks the registry to validate server.json with the
 // same mcp-publisher release.yml publishes with: one version's verdict says
 // little about another's. So the job runs validate in a step that can neither
@@ -434,6 +468,10 @@ test("release.yml publishes the registry entry only after an anonymous pull of t
 
 test("release.yml stages the npm version and holds the registry job for approval", () => {
   assert.deepEqual(stagingViolations(workflowsDir), []);
+});
+
+test("release.yml's verify job installs with no install scripts or cache before its check", () => {
+  assert.deepEqual(verifyViolations(workflowsDir), []);
 });
 
 test("ci.yml validates server.json with the mcp-publisher release.yml publishes with", () => {
@@ -657,6 +695,8 @@ const PULL_STEP = (() => {
 const REGISTRY_GRANT = `${REGISTRY_GUARD}    runs-on: ubuntu-24.04\n    timeout-minutes: 30\n    permissions:\n      contents: read\n`;
 const REGISTRY_ID_TOKEN = `${REGISTRY_GRANT}      id-token: write\n`;
 const VERIFY_HEADER = "  verify:\n    needs: ci\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n";
+// The verify job's check step, whole, so a mutation can move the install past it.
+const VERIFY_STEP = `      - env:\n          TAG: \${{ github.ref_name }}\n          PRERELEASE: \${{ github.event.release.prerelease }}\n        run: ${VERIFY_CHECK}\n`;
 const WORKFLOW_ENV = "env:\n  IMAGE: ghcr.io/dustinhansen/plex-mcp\n";
 const CI_CALL = "  ci:\n    uses: ./.github/workflows/ci.yml\n";
 // The npm publish step's env line that holds no secret.
@@ -666,6 +706,53 @@ const GHCR_PASSWORD = "          password: ${{ secrets.GITHUB_TOKEN }}\n";
 
 // The same, for release.yml.
 const RELEASE_MUTATIONS: Mutation[] = [
+  // The verify job's install, as pinned.
+  [
+    "the verify job stops installing",
+    `${VERIFY_INSTALL}\n`,
+    "",
+    verifyViolations,
+    `${RELEASE} job "verify" does not run npm ci --ignore-scripts`,
+  ],
+  [
+    "the verify job's install runs install scripts",
+    VERIFY_INSTALL,
+    "      - run: npm ci",
+    verifyViolations,
+    [
+      `${RELEASE} job "verify" does not run npm ci --ignore-scripts`,
+      `${RELEASE} job "verify" runs an install that runs install scripts`,
+    ],
+  ],
+  [
+    "the verify job adds a scripted install beside the pinned one",
+    VERIFY_STEP,
+    `      - run: npm install\n${VERIFY_STEP}`,
+    verifyViolations,
+    `${RELEASE} job "verify" runs an install that runs install scripts`,
+  ],
+  [
+    "the verify job restores a cache with actions/cache",
+    VERIFY_STEP,
+    `      - uses: actions/cache@v4\n        with:\n          path: ~/.npm\n          key: npm\n${VERIFY_STEP}`,
+    verifyViolations,
+    `${RELEASE} job "verify" restores a dependency cache`,
+  ],
+  [
+    "the verify job installs after the check",
+    `${VERIFY_INSTALL}\n${VERIFY_STEP}`,
+    `${VERIFY_STEP}${VERIFY_INSTALL}\n`,
+    verifyViolations,
+    `${RELEASE} job "verify" installs its dependencies after the check`,
+  ],
+  [
+    "the verify job restores a dependency cache",
+    // Only the verify job runs Node 22 in release.yml.
+    "          node-version: 22\n",
+    "          node-version: 22\n          cache: npm\n",
+    verifyViolations,
+    `${RELEASE} job "verify" restores a dependency cache`,
+  ],
   // The write-scope allowlist, both ways round.
   [
     "the npm job is granted an extra write scope",

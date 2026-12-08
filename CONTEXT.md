@@ -181,7 +181,7 @@ be viewed as a friend.
 _Avoid_: guest, external user
 
 **Watched state**:
-Whether an account has finished an item, its play count, and how far into it
+Whether an account has finished an item, its view count, and how far into it
 that account is. Per-account, and what an "unwatched" filter reads.
 _Avoid_: viewed flag
 
@@ -191,7 +191,8 @@ _Avoid_: view
 
 **Watch history**:
 The list of plays on this server, across every account. It answers who watched
-what and when. Watched state is what one account's plays add up to.
+what and when. Watched state mostly follows one account's plays, but marking
+an item watched changes its watched state without adding a play.
 _Avoid_: activity log, viewing log
 
 **Session**:

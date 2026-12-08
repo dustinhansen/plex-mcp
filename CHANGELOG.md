@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The `set_watched` description no longer says marking watched records a
+  play. A mark changes `viewCount` and `lastViewedAt`, but adds no play to
+  `watch_history`.
+
 ## 0.10.0 — 2026-11-06
 
 - `get_item` returns a `labels` array naming the item's Plex labels. It's

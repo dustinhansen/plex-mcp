@@ -39,19 +39,20 @@ export function writeTools(root: PlexClient) {
   return {
     set_watched: defineTool({
       title: "Mark watched or unwatched",
-      // Not idempotent: each mark-watched scrobbles, so a repeat records another play.
+      // Not idempotent: a repeat mark-watched sends Plex another scrobble.
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       description:
         "Mark specific items watched or unwatched by ratingKey (owner account). " +
-        "Explicit keys only. Marking watched also records a play. If Plex fails " +
-        "partway, the error names the keys already marked.",
+        "Explicit keys only. Marking watched changes the item's viewCount and " +
+        "lastViewedAt, but adds no play to watch_history. If Plex fails partway, " +
+        "the error names the keys already marked.",
       inputSchema: {
         ratingKeys: z.array(PLEX_ID).min(1).max(100),
         watched: z.boolean(),
       },
       handler: async ({ ratingKeys, watched }) => {
         // Plex takes one item per call, so a failure partway names what already
-        // changed: re-sending a key that was marked watched records another play.
+        // changed: re-sending a key that was marked watched sends another scrobble.
         await eachKey(ratingKeys, watched ? "marked watched" : "marked unwatched",
           (key) => root.plex(watched ? "/:/scrobble" : "/:/unscrobble", { key, identifier: IDENT }));
         return { updated: ratingKeys.length, watched };

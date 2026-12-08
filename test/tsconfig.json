@@ -11,6 +11,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["**/*.ts", "../smoke.ts", "../scripts/*.ts"],
+  "include": ["**/*.ts", "../smoke.ts"],
   "exclude": ["types"]
 }

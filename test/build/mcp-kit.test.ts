@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import {
   checkEnvExample,
   checkIssueFormLabels,
+  checkReleaseCall,
   checkTypeScriptOnly,
   descriptions,
   envBlockLines,
@@ -22,6 +23,7 @@ import {
   sweepLoopbackPorts,
   sweepNarration,
   sweepSemicolons,
+  SERVER_RELEASE,
   type Rule,
 } from "@dustinhansen/mcp-kit";
 
@@ -31,14 +33,18 @@ const read = (path: string) => readFileSync(join(root, path), "utf8");
 // The runtime sources as git pathspecs: every tracked source outside `test/`.
 // Tool descriptions and error messages reach a client's model and its user,
 // so the em-dash and semicolon checks read these.
-const RUNTIME_SOURCES = ["index.ts", "lib", "types", "smoke.ts", "scripts"];
+const RUNTIME_SOURCES = ["index.ts", "lib", "types", "smoke.ts"];
 const RUNTIME_MUST_READ = ["index.ts", "lib/tools-read.ts", "smoke.ts"];
 
 // The kit lets the org account that carries this word through, since its
-// other servers live there. This repo's source, tests and workflows have no
-// reason to name that account, so the account name fails in them too. Built
-// from pieces, so this file reads clean.
-const HOME_LAB_ACCOUNT: Rule = ["the home lab account", new RegExp(`dustinhansen-${"home"}${"lab"}`, "i")];
+// other servers live there. This repo's source, tests and workflows name that
+// account only to call the kit's release workflow, so the account name fails
+// anywhere else. Built from pieces, so this file reads clean.
+const RELEASE_CALL = `${SERVER_RELEASE}@`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const HOME_LAB_ACCOUNT: Rule = [
+  "the home lab account",
+  new RegExp(`(?!${RELEASE_CALL})dustinhansen-${"home"}${"lab"}`, "i"),
+];
 
 test("no tracked Markdown file, issue form or listing carries a generated-prose tell, a semicolon, an em dash or a stray date", () => {
   assert.deepEqual(
@@ -72,10 +78,12 @@ test("no tracked source, test or workflow file narrates history", () => {
   );
 });
 
-test("the home lab account term matches the account name and not this repo's package names", () => {
+test("the home lab account term matches the account name and not this repo's package names or the kit's release call", () => {
   const account = `dustinhansen-${"home"}${"lab"}`;
   assert.equal(HOME_LAB_ACCOUNT[1].test(`// Lives in ${account}.`), true);
+  assert.equal(HOME_LAB_ACCOUNT[1].test(`uses: ${account}/mcp-kit/.github/workflows/ci.yml@main`), true);
   assert.equal(HOME_LAB_ACCOUNT[1].test("const IMAGE = \"ghcr.io/dustinhansen/plex-mcp\";"), false);
+  assert.equal(HOME_LAB_ACCOUNT[1].test(`    uses: ${SERVER_RELEASE}@${"0".repeat(40)} # v0.4.0`), false);
 });
 
 test("no tracked file is JavaScript", () => {
@@ -120,4 +128,11 @@ test("every label an issue form applies is created by publishing.md, or ships wi
     }),
     [],
   );
+});
+
+// release.yml calls the kit's release workflow for everything after ci, pinned
+// to the kit version package.json installs and granting exactly the scopes the
+// called jobs ask for.
+test("release.yml calls the kit's release workflow at the installed version", () => {
+  assert.deepEqual(checkReleaseCall({ root }), []);
 });

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.1 — 2026-12-08
 
 - The `set_watched` description no longer says marking watched records a
   play. A mark changes `viewCount` and `lastViewedAt`, but adds no play to

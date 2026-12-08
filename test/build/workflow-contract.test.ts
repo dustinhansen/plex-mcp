@@ -5,9 +5,15 @@
 // nothing visible until it is misused, so the PR that introduces one is the
 // only reliable place to catch it.
 //
-// Each guarantee is a sweep that returns its violations, asserted empty over
-// the real tree and shown to fail on a mutation of the real files, so a sweep
-// that has quietly stopped matching anything cannot pass for one that holds.
+// The guarantees any workflow should keep (pinned actions, job timeouts, no
+// fork-exposed trigger, a read-only default token, and write scopes and
+// secrets only where an allowlist names them) come from mcp-kit's workflow
+// contract, with this repo's allowlists. The rest of this file is the
+// release's own shape, which only this repo's release.yml has.
+//
+// Each guarantee is asserted to hold over the real tree and shown to fail on a
+// mutation of the real files, so a sweep that has quietly stopped matching
+// anything cannot pass for one that holds.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -15,15 +21,21 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  checkWorkflowContract,
+  secretViolations,
+  writeScopeViolations,
+  WORKFLOWS_DIR,
+  type SecretGrant,
+  type Workflow,
+  type WriteGrant,
+} from "@dustinhansen/mcp-kit";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
-const workflowsDir = join(repoRoot, ".github/workflows");
+const workflowsDir = join(repoRoot, WORKFLOWS_DIR);
 
 type Block = { inline: string; body: string };
 type Sweep = (dir: string) => string[];
-type GrantRow = [file: string, job: string, scope: string];
-type SecretRow = [job: string, secret: string];
-type SecretRead = { label: string; secret?: string };
 type Mutation = [name: string, from: string, to: string, sweep: Sweep, expected: string | string[]];
 
 function workflowFiles(dir: string) {
@@ -99,139 +111,14 @@ function usesLines(source: string) {
     .map(([, value, comment]) => ({ value, comment }));
 }
 
-// A job that hands its work to a reusable workflow: `uses:` at job level.
-// GitHub rejects `runs-on` and `timeout-minutes` on such a job, since the
-// called workflow owns them, so the job-key sweep exempts it.
-function callsSharedWorkflow(jobBody: string) {
-  return /^ {4}uses:/m.test(jobBody);
-}
-
-// owner/repo@<sha>, or owner/repo/<path to a reusable workflow>@<sha>, with
-// the version the SHA resolves to in a trailing comment. A reusable workflow
-// in this repository (`./.github/workflows/x.yml`) has no SHA to pin.
-const SHA_PINNED = /^[\w.-]+\/[\w.-]+(\/[\w./-]+)?@[0-9a-f]{40}$/;
-const VERSION_COMMENT = /^v\d+(\.\d+\.\d+)?$/;
-
-function pinViolations(dir: string) {
-  const violations: string[] = [];
-  for (const { name, source } of eachWorkflow(dir)) {
-    for (const { value, comment } of usesLines(source)) {
-      if (value.startsWith("./")) continue;
-      if (!SHA_PINNED.test(value)) {
-        violations.push(`${name}: "${value}" is not pinned to a full commit SHA`);
-      } else if (!comment || !VERSION_COMMENT.test(comment)) {
-        violations.push(`${name}: "${value}" is SHA-pinned but has no trailing "# vX.Y.Z" comment naming the version`);
-      }
-    }
-  }
-  return violations;
-}
-
-// A job with no timeout runs for GitHub's six-hour default when it hangs, and
-// one with no runs-on is a workflow GitHub refuses to run.
-function jobKeyViolations(dir: string) {
-  const violations: string[] = [];
-  for (const { name, source } of eachWorkflow(dir)) {
-    for (const job of jobBlocks(source)) {
-      if (callsSharedWorkflow(job.body)) continue;
-      for (const key of ["timeout-minutes", "runs-on"]) {
-        if (!new RegExp(`^ {4}${key}:[ \\t]*[^\\s#]`, "m").test(job.body)) {
-          violations.push(`${name} job "${job.name}" declares no ${key}`);
-        }
-      }
-    }
-  }
-  return violations;
-}
-
-// Triggers that run fork-initiated work with the base repository's token and
-// secrets, matched outside comments.
-const FORK_EXPOSED_TRIGGER = /^[^#\n]*\b(pull_request_target|workflow_run)\b/m;
-
-function triggerViolations(dir: string) {
-  const violations: string[] = [];
-  for (const { name, source } of eachWorkflow(dir)) {
-    const trigger = source.match(FORK_EXPOSED_TRIGGER);
-    if (trigger) {
-      violations.push(`${name} triggers on ${trigger[1]}, which runs fork-initiated work with base-repository access`);
-    }
-  }
-  return violations;
-}
-
-// A pull_request trigger with no branches: filter runs on a PR into any
-// branch, and a PR-triggered workflow that never cancels in progress queues a
-// redundant run behind every push to the PR branch. The list forms
-// (`on: pull_request`, `on: [pull_request, push]`, or `- pull_request` under
-// `on:`) can carry no filter, so they count as an unfiltered trigger.
 const withoutComment = (text: string) => text.replace(/\s*#.*$/, "").trim();
-
-function pullRequestViolations(dir: string) {
-  const violations: string[] = [];
-  for (const { name, source } of eachWorkflow(dir)) {
-    const on = childBlock(source, "on", 0);
-    if (on === null) continue;
-    const listed =
-      /\bpull_request\b/.test(withoutComment(on.inline)) || /^ {2}- *["']?pull_request["']?\s*(#.*)?$/m.test(on.body);
-    const pullRequest = childBlock(on.body, "pull_request", 2);
-    if (!listed && pullRequest === null) continue;
-    if (listed || !(/^ {4}branches:/m.test(pullRequest!.body) || /\bbranches\s*:/.test(withoutComment(pullRequest!.inline)))) {
-      violations.push(`${name} triggers on pull_request with no branches: filter`);
-    }
-    const cancel = childBlock(source, "concurrency", 0)?.body.match(/^ {2}cancel-in-progress:(.*)$/m);
-    const value = cancel ? withoutComment(cancel[1]).replace(/^["']|["']$/g, "") : "";
-    if (value === "" || value === "false") {
-      violations.push(`${name} triggers on pull_request but never cancels a superseded run`);
-    }
-  }
-  return violations;
-}
-
-// The scopes a permissions: block grants write. The inline forms count too:
-// `write-all` grants every scope at once, and a flow mapping
-// (`{ contents: write }`) is the same grant in braces, on one line or
-// wrapped. Trailing comments go first, so one after the closing brace cannot
-// hide it. An absent block grants nothing of its own.
-function writeScopes(block: Block | null) {
-  const entries = (blockEntries(block) ?? []).map((entry) => entry.replace(/\s+#.*$/, ""));
-  const flow = entries.join(" ").match(/^\{(.*)\}$/);
-  const scopes: string[] = [];
-  for (const pair of flow ? flow[1].split(",") : entries) {
-    const text = pair.trim();
-    if (/^["']?write-all["']?$/.test(text)) scopes.push("write-all");
-    const grant = text.match(/^["']?([\w-]+)["']?\s*:\s*["']?write["']?$/);
-    if (grant) scopes.push(grant[1]);
-  }
-  return scopes;
-}
-
-const scopeLabel = (scope: string) => (scope === "write-all" ? "write-all" : `${scope}: write`);
-
-// Every workflow states its default token, and that default is read-only. A
-// workflow with no permissions: block gets whatever the repository setting
-// says, which can be write, and a write default reaches every job, including
-// ones added later without anyone deciding they need it.
-function defaultPermissionViolations(dir: string) {
-  const violations: string[] = [];
-  for (const { name, source } of eachWorkflow(dir)) {
-    const block = childBlock(source, "permissions", 0);
-    if (block === null) {
-      violations.push(`${name} declares no workflow-level permissions:, so its default token is the repository's`);
-      continue;
-    }
-    for (const scope of writeScopes(block)) {
-      violations.push(`${name} grants ${scopeLabel(scope)} at workflow level, where only read is allowed`);
-    }
-  }
-  return violations;
-}
 
 // Every job-level write grant in the repository, as (workflow file, job,
 // scope). Adding a row is the review: it is the diff that shows a job gaining
 // a write token. Only release.yml writes: npm and the registry log in through
 // OIDC, the image legs push by digest, and the job that names the image also
 // signs its attestation, which takes an OIDC token too.
-const WRITE_ALLOWLIST: GrantRow[] = [
+const WRITE_ALLOWLIST: WriteGrant[] = [
   ["release.yml", "npm", "id-token"],
   ["release.yml", "image-build", "packages"],
   ["release.yml", "image", "packages"],
@@ -239,33 +126,6 @@ const WRITE_ALLOWLIST: GrantRow[] = [
   ["release.yml", "image", "id-token"],
   ["release.yml", "registry", "id-token"],
 ];
-
-const grantKey = (file: string, job: string, scope: string) => `${file} › ${job} › ${scope}`;
-
-// A job's write scope with no allowlist row fails, and so does a row whose job
-// no longer grants it, so the allowlist cannot outlive the grant it names. A
-// row naming a workflow that is not in the swept directory is stale too.
-function writeScopeViolations(dir: string, allowlist: GrantRow[] = WRITE_ALLOWLIST) {
-  const allowed = new Set(allowlist.map((row) => grantKey(...row)));
-  const violations: string[] = [];
-  const granted = new Set<string>();
-  for (const { name, source } of eachWorkflow(dir)) {
-    for (const job of jobBlocks(source)) {
-      for (const scope of writeScopes(childBlock(job.body, "permissions", 4))) {
-        granted.add(grantKey(name, job.name, scope));
-        if (!allowed.has(grantKey(name, job.name, scope))) {
-          violations.push(`${name} job "${job.name}" grants ${scopeLabel(scope)}, which is not on the write-scope allowlist`);
-        }
-      }
-    }
-  }
-  for (const [file, jobName, scope] of allowlist) {
-    if (!granted.has(grantKey(file, jobName, scope))) {
-      violations.push(`${file} job "${jobName}" does not grant ${scopeLabel(scope)}, so its write-scope allowlist row is stale`);
-    }
-  }
-  return violations;
-}
 
 // The checks a pull request reports, by the names GitHub gives them: the job
 // key, plus the value in parentheses for a one-axis matrix. A required-check
@@ -319,101 +179,15 @@ function checkNameViolations(dir: string) {
   return violations;
 }
 
-// Each secret read in `text`: a named secret, the whole secrets context, the
-// job token, or a `secrets:` key, which hands a called workflow secrets
-// without any expression. Contexts are read only inside an expression -- a
-// `${{ }}`, or the bare form an if: takes -- and are case-insensitive there,
-// so every expression is searched for the secrets context in any spelling
-// (dot, bracket, toJSON(secrets)) and for github.token or github['token'],
-// which is the same value as secrets.GITHUB_TOKEN. A `${{ }}` may span lines,
-// and a bare if: runs on over the lines indented deeper than its key, as a
-// block scalar or a wrapped plain scalar does. A whole-line comment is not
-// code.
-function secretReads(text: string) {
-  const lines = text.split("\n").filter((entry) => !/^\s*#/.test(entry));
-  const expressions = [...lines.join("\n").matchAll(/\$\{\{([\s\S]*?)\}\}/g)].map(([, expression]) => expression);
-  const reads: SecretRead[] = [];
-  lines.forEach((line, at) => {
-    if (/^\s*-?\s*["']?secrets["']?\s*:/.test(line)) reads.push({ label: "hands secrets: to a called workflow" });
-    const bareIf = line.match(/^(\s*-?\s*)if:\s*(?!\$\{\{)(.*)$/);
-    if (!bareIf) return;
-    const value = [bareIf[2]];
-    for (let next = at + 1; next < lines.length; next += 1) {
-      if (lines[next].trim() !== "" && lines[next]!.match(/^ */)![0].length <= bareIf[1].length) break;
-      value.push(lines[next]);
-    }
-    expressions.push(value.join("\n"));
-  });
-  for (const expression of expressions) {
-    for (const [, member] of expression.matchAll(/\bsecrets\b(?:\s*\.\s*([A-Za-z0-9_]+))?/gi)) {
-      reads.push(member ? { label: `reads the secret ${member}`, secret: member } : { label: "reads the secrets context" });
-    }
-    if (/\bgithub\s*(\.\s*token\b|\[\s*["']token["']\s*\])/i.test(expression)) {
-      reads.push({ label: "reads the job token", secret: "GITHUB_TOKEN" });
-    }
-  }
-  return reads;
-}
-
-// ci.yml runs on a fork's pull request, which gets no repository secrets, and
-// it publishes nothing, so it has no use for one. The job token counts too,
-// as secrets.GITHUB_TOKEN or github.token: nothing in ci.yml needs more than
-// the checkout's read.
-function secretViolations(dir: string) {
-  const source = ciSource(dir);
-  if (source === null) return [];
-  return secretReads(source).map(({ label }) => `${CI} ${label}`);
-}
-
-// The secrets release.yml may read, as (job, secret), in the shape of the
-// write-scope allowlist: a read with no row fails, and so does a row its job
-// no longer reads. The image jobs log in to GHCR with the job token, which
-// packages: write scopes to this repository's packages; npm and the registry
-// log in through OIDC and need none. A read outside a job, of the whole
-// secrets context, or through a `secrets:` key can take no row.
-const SECRET_ALLOWLIST: SecretRow[] = [
-  ["image-build", "GITHUB_TOKEN"],
-  ["image", "GITHUB_TOKEN"],
+// The secrets a job may read, as (workflow file, job, secret): a read with
+// no row fails, and so does a row its job no longer reads. The image jobs log
+// in to GHCR with the job token, which packages: write scopes to this
+// repository's packages. npm and the registry log in through OIDC and need
+// none. ci.yml reads no secret at all, which is the kit's default.
+const SECRET_ALLOWLIST: SecretGrant[] = [
+  ["release.yml", "image-build", "GITHUB_TOKEN"],
+  ["release.yml", "image", "GITHUB_TOKEN"],
 ];
-
-const readKey = (job: string, secret: string) => `${job} › ${secret}`;
-
-// Everything in a workflow but its jobs: block, which is where a top-level
-// env:, defaults: or any key after jobs: sits.
-function outsideJobs(source: string) {
-  const lines = source.split("\n");
-  const at = lines.findIndex((line) => /^jobs:/.test(line));
-  if (at === -1) return source;
-  let end = at + 1;
-  while (end < lines.length && (lines[end].trim() === "" || /^[\s#]/.test(lines[end]))) end += 1;
-  return [...lines.slice(0, at), ...lines.slice(end)].join("\n");
-}
-
-function releaseSecretViolations(dir: string, allowlist: SecretRow[] = SECRET_ALLOWLIST) {
-  if (!workflowFiles(dir).includes(RELEASE)) return [`there is no ${RELEASE}`];
-  const source = readFileSync(join(dir, RELEASE), "utf8");
-  const allowed = new Set(allowlist.map((row) => readKey(...row)));
-  const violations = secretReads(outsideJobs(source)).map(({ label }) => `${RELEASE} ${label} outside a job`);
-  const read = new Set<string>();
-  for (const job of jobBlocks(source)) {
-    for (const { label, secret } of secretReads(job.body)) {
-      if (secret === undefined) {
-        violations.push(`${RELEASE} job "${job.name}" ${label}`);
-        continue;
-      }
-      read.add(readKey(job.name, secret));
-      if (!allowed.has(readKey(job.name, secret))) {
-        violations.push(`${RELEASE} job "${job.name}" ${label}, which is not on the secret allowlist`);
-      }
-    }
-  }
-  for (const [job, secret] of allowlist) {
-    if (!read.has(readKey(job, secret))) {
-      violations.push(`${RELEASE} job "${job}" does not read ${secret}, so its secret allowlist row is stale`);
-    }
-  }
-  return violations;
-}
 
 // A prerelease is not yet a version for everyone, so nothing
 // that reaches everyone who does not ask for a version may carry one: npm's
@@ -630,40 +404,20 @@ function serverJsonViolations(dir: string) {
   return violations;
 }
 
-test("every uses: is pinned to a full commit SHA with a version comment", () => {
-  assert.deepEqual(pinViolations(workflowsDir), []);
-});
-
-test("every job declares timeout-minutes and runs-on", () => {
-  assert.deepEqual(jobKeyViolations(workflowsDir), []);
-});
-
-test("no workflow triggers on pull_request_target or workflow_run", () => {
-  assert.deepEqual(triggerViolations(workflowsDir), []);
-});
-
-test("every pull_request trigger is filtered to branches and cancels superseded runs", () => {
-  assert.deepEqual(pullRequestViolations(workflowsDir), []);
-});
-
-test("every workflow's default token is declared and read-only", () => {
-  assert.deepEqual(defaultPermissionViolations(workflowsDir), []);
-});
-
-test("write scopes are granted only where the allowlist names them", () => {
-  assert.deepEqual(writeScopeViolations(workflowsDir), []);
+test("every workflow keeps mcp-kit's workflow contract with this repo's allowlists", () => {
+  assert.deepEqual(
+    checkWorkflowContract({
+      root: repoRoot,
+      writeAllowlist: WRITE_ALLOWLIST,
+      secretAllowlist: SECRET_ALLOWLIST,
+      mustRead: [`${WORKFLOWS_DIR}/${CI}`, `${WORKFLOWS_DIR}/${RELEASE}`],
+    }),
+    [],
+  );
 });
 
 test("ci.yml reports the pinned check names", () => {
   assert.deepEqual(checkNameViolations(workflowsDir), []);
-});
-
-test("ci.yml reads no secret", () => {
-  assert.deepEqual(secretViolations(workflowsDir), []);
-});
-
-test("release.yml reads secrets only where the allowlist names them", () => {
-  assert.deepEqual(releaseSecretViolations(workflowsDir), []);
 });
 
 test("release.yml applies :latest and lists the registry entry only off a prerelease", () => {
@@ -764,161 +518,27 @@ function mutatedViolations(from: string, to: string, sweep: Sweep, file = CI) {
   return fixtureViolations({ ...files, [file]: mutated }, sweep);
 }
 
-const CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
+// The workflows in `dir` as mcp-kit's checks take them, under the paths they
+// have in the repo.
+const asWorkflows = (dir: string): Workflow[] =>
+  [...eachWorkflow(dir)].map(({ name, source }) => ({ path: `${WORKFLOWS_DIR}/${name}`, source }));
+
+// A kit finding without its line number, so a mutation row names what broke
+// rather than the line the mutation happened to land on.
+const withoutLine = (violation: string) => violation.replace(/^(\S+):\d+ /, "$1 ");
+
+// The kit's allowlist checks with this repo's allowlists, for the mutations of
+// release.yml below.
+const allowedWriteScopes: Sweep = (dir) => writeScopeViolations(asWorkflows(dir), WRITE_ALLOWLIST).map(withoutLine);
+const allowedSecrets: Sweep = (dir) => secretViolations(asWorkflows(dir), SECRET_ALLOWLIST).map(withoutLine);
+
 const BUILD_HEADER = "  build:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 15\n";
-const NPM_TEST = "      - run: npm test\n";
-const DEFAULT_TOKEN = "permissions:\n  contents: read\n";
 const ARTIFACT_MATRIX = "        node: [22, 24, 26]\n";
 const checkNames = (names: string[]) => `${CI}'s checks are [${names.join(", ")}] rather than [${CHECK_NAMES.join(", ")}]`;
 
 // Each row is one weakening of the real ci.yml, the sweep that must catch it,
 // and what that sweep must report. Every kept guarantee has at least one.
 const MUTATIONS: Mutation[] = [
-  // Pinned actions.
-  ["a pin is reverted to a floating tag", CHECKOUT, "actions/checkout@v7", pinViolations, `${CI}: "actions/checkout@v7" is not pinned to a full commit SHA`],
-  [
-    "a pin loses its version comment",
-    CHECKOUT,
-    "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-    pinViolations,
-    `${CI}: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" is SHA-pinned but has no trailing "# vX.Y.Z" comment naming the version`,
-  ],
-  [
-    "a job calls another repository's workflow by tag",
-    BUILD_HEADER,
-    `  shared:\n    uses: some-owner/some-repo/.github/workflows/x.yml@v1\n${BUILD_HEADER}`,
-    pinViolations,
-    `${CI}: "some-owner/some-repo/.github/workflows/x.yml@v1" is not pinned to a full commit SHA`,
-  ],
-
-  // timeout-minutes and runs-on.
-  ["a job loses its timeout-minutes", BUILD_HEADER, "  build:\n    runs-on: ubuntu-24.04\n", jobKeyViolations, `${CI} job "build" declares no timeout-minutes`],
-  ["a job loses its runs-on", BUILD_HEADER, "  build:\n    timeout-minutes: 15\n", jobKeyViolations, `${CI} job "build" declares no runs-on`],
-  ["a job's timeout-minutes is left empty", "    timeout-minutes: 15\n", "    timeout-minutes:\n", jobKeyViolations, `${CI} job "build" declares no timeout-minutes`],
-
-  // Fork-exposed triggers.
-  [
-    "the pull_request trigger becomes pull_request_target",
-    "  pull_request:\n",
-    "  pull_request_target:\n",
-    triggerViolations,
-    `${CI} triggers on pull_request_target, which runs fork-initiated work with base-repository access`,
-  ],
-  [
-    "a workflow_run trigger is added",
-    "  workflow_dispatch:\n",
-    "  workflow_dispatch:\n  workflow_run:\n    workflows: [other]\n",
-    triggerViolations,
-    `${CI} triggers on workflow_run, which runs fork-initiated work with base-repository access`,
-  ],
-
-  // The pull_request filter and its cancellation.
-  [
-    "the pull_request trigger loses its branches: filter",
-    "  pull_request:\n    branches: [main]\n",
-    "  pull_request:\n",
-    pullRequestViolations,
-    `${CI} triggers on pull_request with no branches: filter`,
-  ],
-  [
-    "the concurrency block loses cancel-in-progress",
-    "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
-    "",
-    pullRequestViolations,
-    `${CI} triggers on pull_request but never cancels a superseded run`,
-  ],
-  [
-    "the concurrency block never cancels",
-    "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
-    "  cancel-in-progress: false\n",
-    pullRequestViolations,
-    `${CI} triggers on pull_request but never cancels a superseded run`,
-  ],
-  [
-    "pull_request is listed as a sequence item under on:",
-    "  pull_request:\n    branches: [main]\n",
-    "  - pull_request\n",
-    pullRequestViolations,
-    `${CI} triggers on pull_request with no branches: filter`,
-  ],
-  [
-    "the concurrency block never cancels, behind a comment and quotes",
-    "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
-    "  cancel-in-progress: 'false' # for now\n",
-    pullRequestViolations,
-    `${CI} triggers on pull_request but never cancels a superseded run`,
-  ],
-  [
-    "the triggers collapse to the inline form",
-    "on:\n  pull_request:\n    branches: [main]\n",
-    "on: [pull_request]\nx:\n",
-    pullRequestViolations,
-    `${CI} triggers on pull_request with no branches: filter`,
-  ],
-
-  // The read-only default token.
-  [
-    "the workflow-level token is removed",
-    `${DEFAULT_TOKEN}\n`,
-    "",
-    defaultPermissionViolations,
-    `${CI} declares no workflow-level permissions:, so its default token is the repository's`,
-  ],
-  ["the workflow-level token becomes a write", DEFAULT_TOKEN, "permissions:\n  contents: write\n", defaultPermissionViolations, `${CI} grants contents: write at workflow level, where only read is allowed`],
-  ["the workflow-level token becomes write-all", DEFAULT_TOKEN, "permissions: write-all\n", defaultPermissionViolations, `${CI} grants write-all at workflow level, where only read is allowed`],
-
-  // The write-scope allowlist, in each shape YAML allows a grant.
-  [
-    "a job is granted a write scope",
-    BUILD_HEADER,
-    `${BUILD_HEADER}    permissions:\n      contents: write\n`,
-    writeScopeViolations,
-    `${CI} job "build" grants contents: write, which is not on the write-scope allowlist`,
-  ],
-  [
-    "a job is granted a quoted write scope",
-    BUILD_HEADER,
-    `${BUILD_HEADER}    permissions:\n      "id-token": 'write' # for OIDC\n`,
-    writeScopeViolations,
-    `${CI} job "build" grants id-token: write, which is not on the write-scope allowlist`,
-  ],
-  [
-    "a job is granted write-all",
-    BUILD_HEADER,
-    `${BUILD_HEADER}    permissions: write-all\n`,
-    writeScopeViolations,
-    `${CI} job "build" grants write-all, which is not on the write-scope allowlist`,
-  ],
-  [
-    "a job is granted a write scope in a wrapped flow mapping",
-    BUILD_HEADER,
-    `${BUILD_HEADER}    permissions: { contents: read,\n      packages: write } # the push\n`,
-    writeScopeViolations,
-    `${CI} job "build" grants packages: write, which is not on the write-scope allowlist`,
-  ],
-  [
-    "a job is granted a write scope under a comment at the key's indent",
-    BUILD_HEADER,
-    `${BUILD_HEADER}    permissions:\n    # for the release notes\n      contents: write\n`,
-    writeScopeViolations,
-    `${CI} job "build" grants contents: write, which is not on the write-scope allowlist`,
-  ],
-  [
-    "a job whose key carries a comment is granted a write scope",
-    BUILD_HEADER,
-    `  deploy: # extra\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: write\n${BUILD_HEADER}`,
-    writeScopeViolations,
-    `${CI} job "deploy" grants contents: write, which is not on the write-scope allowlist`,
-  ],
-
-  [
-    "a job with a quoted key is granted a write scope",
-    BUILD_HEADER,
-    `  "deploy":\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: write\n${BUILD_HEADER}`,
-    writeScopeViolations,
-    `${CI} job "deploy" grants contents: write, which is not on the write-scope allowlist`,
-  ],
-
   // Pinned check names.
   ["the workflow is renamed", "name: ci\n", "name: checks\n", checkNameViolations, `${CI} is no longer named "ci"`],
   [
@@ -967,70 +587,6 @@ const MUTATIONS: Mutation[] = [
     ],
   ],
 
-  // No secrets.
-  [
-    "a step reads a repository secret",
-    NPM_TEST,
-    `${NPM_TEST}        env:\n          TOKEN: \${{ secrets.NPM_TOKEN }}\n`,
-    secretViolations,
-    `${CI} reads the secret NPM_TOKEN`,
-  ],
-  [
-    "a step reads the job token",
-    NPM_TEST,
-    `${NPM_TEST}        env:\n          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}\n`,
-    secretViolations,
-    `${CI} reads the secret GITHUB_TOKEN`,
-  ],
-  [
-    "a step reads the job token through the github context",
-    NPM_TEST,
-    `${NPM_TEST}        env:\n          GH_TOKEN: \${{ github.token }}\n`,
-    secretViolations,
-    `${CI} reads the job token`,
-  ],
-  [
-    "a step reads the job token in another case and by bracket",
-    NPM_TEST,
-    `${NPM_TEST}        env:\n          A: \${{ GITHUB.TOKEN }}\n          B: \${{ github['token'] }}\n`,
-    secretViolations,
-    [`${CI} reads the job token`, `${CI} reads the job token`],
-  ],
-  [
-    "a step reads a secret in another case",
-    NPM_TEST,
-    `${NPM_TEST}        env:\n          T: \${{ Secrets.NPM_TOKEN }}\n`,
-    secretViolations,
-    `${CI} reads the secret NPM_TOKEN`,
-  ],
-  [
-    "a secret is read after a quoted #",
-    NPM_TEST,
-    `${NPM_TEST}      - run: echo "a #b" && curl \${{ secrets.T }}\n`,
-    secretViolations,
-    `${CI} reads the secret T`,
-  ],
-  [
-    "a step reads a secret by bracket access",
-    NPM_TEST,
-    `${NPM_TEST}        env:\n          T: \${{ secrets['NPM_TOKEN'] }}\n`,
-    secretViolations,
-    `${CI} reads the secrets context`,
-  ],
-  [
-    "a step dumps every secret",
-    NPM_TEST,
-    `${NPM_TEST}        env:\n          ALL: \${{ toJSON(secrets) }}\n`,
-    secretViolations,
-    `${CI} reads the secrets context`,
-  ],
-  [
-    "a called workflow is handed every secret",
-    BUILD_HEADER,
-    `  shared:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit\n${BUILD_HEADER}`,
-    secretViolations,
-    `${CI} hands secrets: to a called workflow`,
-  ],
   // server.json validated with release.yml's mcp-publisher.
   [
     "the server-json job pins another mcp-publisher digest",
@@ -1115,15 +671,15 @@ const RELEASE_MUTATIONS: Mutation[] = [
     "the npm job is granted an extra write scope",
     NPM_GRANT,
     NPM_GRANT.replace("      contents: read\n", "      contents: write\n"),
-    writeScopeViolations,
-    `${RELEASE} job "npm" grants contents: write, which is not on the write-scope allowlist`,
+    allowedWriteScopes,
+    `${WORKFLOWS_DIR}/${RELEASE} job "npm" grants contents: write, which is not on the write-scope allowlist`,
   ],
   [
     "the registry job loses the grant its row names",
     `${REGISTRY_GRANT}      id-token: write\n`,
     REGISTRY_GRANT,
-    writeScopeViolations,
-    `${RELEASE} job "registry" does not grant id-token: write, so its write-scope allowlist row is stale`,
+    allowedWriteScopes,
+    `${WORKFLOWS_DIR}/${RELEASE} job "registry" does not grant id-token: write, so its write-scope allowlist row is stale`,
   ],
 
   // The secret allowlist, both ways round.
@@ -1131,78 +687,78 @@ const RELEASE_MUTATIONS: Mutation[] = [
     "the verify job reads a new secret",
     VERIFY_HEADER,
     `${VERIFY_HEADER}    env:\n      EXTRA: \${{ secrets.EXTRA_TOKEN }}\n`,
-    releaseSecretViolations,
-    `${RELEASE} job "verify" reads the secret EXTRA_TOKEN, which is not on the secret allowlist`,
+    allowedSecrets,
+    `${WORKFLOWS_DIR}/${RELEASE} job "verify" reads the secret EXTRA_TOKEN, which is not on the secret allowlist`,
   ],
   [
     "the npm job reads a new secret",
     NPM_ENV,
     `${NPM_ENV}          EXTRA: \${{ secrets.EXTRA_TOKEN }}\n`,
-    releaseSecretViolations,
-    `${RELEASE} job "npm" reads the secret EXTRA_TOKEN, which is not on the secret allowlist`,
+    allowedSecrets,
+    `${WORKFLOWS_DIR}/${RELEASE} job "npm" reads the secret EXTRA_TOKEN, which is not on the secret allowlist`,
   ],
   [
     "the npm job reads an npm token",
     NPM_ENV,
     `${NPM_ENV}          NODE_AUTH_TOKEN: \${{ secrets.NODE_AUTH_TOKEN }}\n`,
-    releaseSecretViolations,
-    `${RELEASE} job "npm" reads the secret NODE_AUTH_TOKEN, which is not on the secret allowlist`,
+    allowedSecrets,
+    `${WORKFLOWS_DIR}/${RELEASE} job "npm" reads the secret NODE_AUTH_TOKEN, which is not on the secret allowlist`,
   ],
   [
     "a secret is read in the workflow-level env",
     WORKFLOW_ENV,
     `${WORKFLOW_ENV}  EXTRA: \${{ secrets.EXTRA_TOKEN }}\n`,
-    releaseSecretViolations,
-    `${RELEASE} reads the secret EXTRA_TOKEN outside a job`,
+    allowedSecrets,
+    `${WORKFLOWS_DIR}/${RELEASE} reads the secret EXTRA_TOKEN outside a job`,
   ],
   [
     "the image-build job reads the npm token",
     GHCR_PASSWORD,
     `${GHCR_PASSWORD}          extra: \${{ secrets.NODE_AUTH_TOKEN }}\n`,
-    releaseSecretViolations,
-    `${RELEASE} job "image-build" reads the secret NODE_AUTH_TOKEN, which is not on the secret allowlist`,
+    allowedSecrets,
+    `${WORKFLOWS_DIR}/${RELEASE} job "image-build" reads the secret NODE_AUTH_TOKEN, which is not on the secret allowlist`,
   ],
   [
     "the registry job reads the job token as a secret",
     REGISTRY_ID_TOKEN,
     `${REGISTRY_ID_TOKEN}    env:\n      GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}\n`,
-    releaseSecretViolations,
-    `${RELEASE} job "registry" reads the secret GITHUB_TOKEN, which is not on the secret allowlist`,
+    allowedSecrets,
+    `${WORKFLOWS_DIR}/${RELEASE} job "registry" reads the secret GITHUB_TOKEN, which is not on the secret allowlist`,
   ],
   [
     "the registry job reads the job token through the github context",
     REGISTRY_ID_TOKEN,
     `${REGISTRY_ID_TOKEN}    env:\n      GH_TOKEN: \${{ github.token }}\n`,
-    releaseSecretViolations,
-    `${RELEASE} job "registry" reads the job token, which is not on the secret allowlist`,
+    allowedSecrets,
+    `${WORKFLOWS_DIR}/${RELEASE} job "registry" reads the job token, which is not on the secret allowlist`,
   ],
   [
     "a job dumps every secret",
     NPM_ENV,
     `${NPM_ENV}          ALL: \${{ toJSON(secrets) }}\n`,
-    releaseSecretViolations,
-    `${RELEASE} job "npm" reads the secrets context`,
+    allowedSecrets,
+    `${WORKFLOWS_DIR}/${RELEASE} job "npm" reads the secrets context`,
   ],
   [
     "the called ci workflow is handed every secret",
     CI_CALL,
     `${CI_CALL}    secrets: inherit\n`,
-    releaseSecretViolations,
-    `${RELEASE} job "ci" hands secrets: to a called workflow`,
+    allowedSecrets,
+    `${WORKFLOWS_DIR}/${RELEASE} job "ci" hands secrets: to a called workflow`,
   ],
   [
     "a job reads a secret in an expression split across lines",
     NPM_ENV,
     `${NPM_ENV}          EXTRA: "\${{\n            secrets.EXTRA_TOKEN }}"\n`,
-    releaseSecretViolations,
-    `${RELEASE} job "npm" reads the secret EXTRA_TOKEN, which is not on the secret allowlist`,
+    allowedSecrets,
+    `${WORKFLOWS_DIR}/${RELEASE} job "npm" reads the secret EXTRA_TOKEN, which is not on the secret allowlist`,
   ],
   [
     "a job reads a secret in a bare if: block scalar",
     VERIFY_HEADER,
     `${VERIFY_HEADER}    if: >-\n      secrets.EXTRA_TOKEN != ''\n`,
-    releaseSecretViolations,
-    `${RELEASE} job "verify" reads the secret EXTRA_TOKEN, which is not on the secret allowlist`,
+    allowedSecrets,
+    `${WORKFLOWS_DIR}/${RELEASE} job "verify" reads the secret EXTRA_TOKEN, which is not on the secret allowlist`,
   ],
 
   // :latest and the registry entry stay off a prerelease.
@@ -1391,64 +947,13 @@ for (const [name, from, to, sweep, expected] of RELEASE_MUTATIONS) {
   });
 }
 
-// The benign cases, so the sweeps above are known to be strict rather than
-// merely brittle: read grants in any spelling, an empty block, and comments
-// that name what they forbid.
-test("read grants, empty blocks and comments pass", () => {
-  for (const [from, to, sweep] of [
-    [DEFAULT_TOKEN, "permissions: read-all\n", defaultPermissionViolations],
-    [DEFAULT_TOKEN, `${DEFAULT_TOKEN}  # never write here\n  actions: read\n`, defaultPermissionViolations],
-    [BUILD_HEADER, `${BUILD_HEADER}    permissions: {}\n`, writeScopeViolations],
-    [BUILD_HEADER, `${BUILD_HEADER}    permissions: { contents: read, pull-requests: read }\n`, writeScopeViolations],
-    [NPM_TEST, `${NPM_TEST}      # no secrets.ANY here, and no pull_request_target\n`, secretViolations],
-    [NPM_TEST, `${NPM_TEST}      # no pull_request_target or workflow_run either\n`, triggerViolations],
-    [NPM_TEST, `${NPM_TEST}      - run: npm run check-secrets # github.token stays unread\n`, secretViolations],
-    ["  pull_request:\n    branches: [main]\n", "  pull_request: { branches: [main] }\n", pullRequestViolations],
-  ] satisfies Array<[string, string, Sweep]>) {
-    assert.deepEqual(mutatedViolations(from, to, sweep), [], to);
-  }
+// The benign cases on release.yml, so its secret allowlist is known to be
+// strict rather than merely brittle: comments that name what they forbid.
+test("comments that name a secret or the job token pass", () => {
   for (const [from, to] of [
     [NPM_ENV, `${NPM_ENV}          # no secrets.EXTRA_TOKEN here\n`],
     [GHCR_PASSWORD, `${GHCR_PASSWORD}      # github.token stays unread\n`],
   ]) {
-    assert.deepEqual(mutatedViolations(from, to, releaseSecretViolations, RELEASE), [], to);
+    assert.deepEqual(mutatedViolations(from, to, allowedSecrets, RELEASE), [], to);
   }
-});
-
-// An allowlist row's two failure modes against a synthetic row beside the
-// real ones: a grant it names passes, and a row whose grant is gone, or whose
-// workflow is gone, is stale.
-test("an allowlist row passes its grant and fails once the grant is gone", () => {
-  const granted = `${BUILD_HEADER}    permissions:\n      contents: read\n      packages: write\n`;
-  const row: GrantRow = [CI, "build", "packages"];
-  assert.deepEqual(mutatedViolations(BUILD_HEADER, granted, (dir) => writeScopeViolations(dir, [...WRITE_ALLOWLIST, row])), []);
-  assert.deepEqual(writeScopeViolations(workflowsDir, [...WRITE_ALLOWLIST, row]), [
-    `${CI} job "build" does not grant packages: write, so its write-scope allowlist row is stale`,
-  ]);
-  assert.deepEqual(writeScopeViolations(workflowsDir, [...WRITE_ALLOWLIST, ["deploy.yml", "publish", "id-token"]]), [
-    'deploy.yml job "publish" does not grant id-token: write, so its write-scope allowlist row is stale',
-  ]);
-});
-
-// The secret allowlist's rows the same way: a synthetic row passes the read it
-// names and is stale once the read is gone. Nothing here anchors on the npm
-// token's line, so the first public PR removes that line and its row and
-// nothing else. A read after jobs: is here too, since no one-for-one mutation
-// can place it.
-test("a secret allowlist row passes its read and fails once the read is gone", () => {
-  const read = `${VERIFY_HEADER}    env:\n      T: \${{ secrets.NPM_TOKEN }}\n`;
-  const row: SecretRow = ["verify", "NPM_TOKEN"];
-  assert.deepEqual(
-    mutatedViolations(VERIFY_HEADER, read, (dir) => releaseSecretViolations(dir, [...SECRET_ALLOWLIST, row]), RELEASE),
-    [],
-  );
-  assert.deepEqual(releaseSecretViolations(workflowsDir, [...SECRET_ALLOWLIST, row]), [
-    `${RELEASE} job "verify" does not read NPM_TOKEN, so its secret allowlist row is stale`,
-  ]);
-
-  const files = Object.fromEntries([...eachWorkflow(workflowsDir)].map(({ name, source }) => [name, source]));
-  const trailing = `${files[RELEASE]}defaults:\n  run:\n    shell: \${{ secrets.EXTRA_TOKEN }}\n`;
-  assert.deepEqual(fixtureViolations({ ...files, [RELEASE]: trailing }, releaseSecretViolations), [
-    `${RELEASE} reads the secret EXTRA_TOKEN outside a job`,
-  ]);
 });

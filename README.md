@@ -776,6 +776,19 @@ and no test framework. We kept it this small because a server you run next to
 your media library, holding the server owner's token, should be quick to
 audit. Tests run on `node:test` with an injected `fetch` standing in for Plex.
 
+The build checks come from
+[`@dustinhansen/mcp-kit`](https://www.npmjs.com/package/@dustinhansen/mcp-kit),
+a dev dependency, so the runtime still has 2. These are the prose sweeps, the
+packaging checks and the workflow guarantees that `npm test` runs. We keep
+them in a package other MCP servers can share because checks are the code
+that drifts. A check gains a rule each time a repo finds a new problem, so
+with a copy in each server, every fix has to be made more than once. The runtime
+code changes much less often, so it stays in this repo and adds no
+dependency. The release's own checks (its jobs and their guards) stay here
+too, because only this repo's `release.yml` has them. The kit is pinned to an exact version
+because until 1.0 a kit release can change a check's rules, and that change
+should reach this repo as a pull request.
+
 Out of scope: media mutation of any kind (see [Safety model](#safety-model)),
 Plex server administration, and \*arr-stack integration.
 

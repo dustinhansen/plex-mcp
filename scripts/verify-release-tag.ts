@@ -15,7 +15,7 @@
 //
 // The check is mcp-kit's release-tag check, which also holds server.json's
 // name to package.json's mcpName and the Dockerfile's registry label. It reads
-// the dev dependencies, so the job runs `npm ci` first.
+// the dev dependencies, so the job runs `npm ci --ignore-scripts` first.
 //
 // Exits 1 listing every disagreement, or 0 printing the version.
 

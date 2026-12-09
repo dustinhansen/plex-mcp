@@ -294,9 +294,10 @@ release workflow, so the image's attestation is signed by that workflow.
   checks the registry signatures and the provenance attestation.
 - **Image.** `gh attestation verify
   oci://ghcr.io/dustinhansen/plex-mcp:vX.Y.Z --repo dustinhansen/plex-mcp
-  --signer-repo dustinhansen-homelab/mcp-kit` checks that the image's build
+  --signer-repo dustinhansen/mcp-kit` checks that the image's build
   provenance names this repository and was signed by the kit's release
-  workflow.
+  workflow. An older image was signed under the kit's earlier repository
+  name, and the [CHANGELOG](CHANGELOG.md) gives the command for it.
 
 ## CI and releases
 

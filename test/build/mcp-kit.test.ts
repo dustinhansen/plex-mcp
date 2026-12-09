@@ -38,14 +38,10 @@ const RUNTIME_SOURCES = ["index.ts", "lib", "types", "smoke.ts"];
 const RUNTIME_MUST_READ = ["index.ts", "lib/tools-read.ts", "smoke.ts"];
 
 // The kit lets the org account that carries this word through, since its
-// other servers live there. This repo's source, tests and workflows name that
-// account only to call the kit's release workflow, so the account name fails
-// anywhere else. Built from pieces, so this file reads clean.
-const RELEASE_CALL = `${SERVER_RELEASE}@`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const HOME_LAB_ACCOUNT: Rule = [
-  "the home lab account",
-  new RegExp(`(?!${RELEASE_CALL})dustinhansen-${"home"}${"lab"}`, "i"),
-];
+// other servers live there. Nothing in this repo's source, tests or workflows
+// names that account, so the account name fails anywhere. Built from pieces,
+// so this file reads clean.
+const HOME_LAB_ACCOUNT: Rule = ["the home lab account", new RegExp(`dustinhansen-${"home"}${"lab"}`, "i")];
 
 test("no tracked Markdown file, issue form or listing carries a generated-prose tell, a semicolon, an em dash or a stray date", () => {
   assert.deepEqual(

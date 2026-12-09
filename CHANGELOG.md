@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The path secret is now `PLEX_MCP_PATH_SECRET`. `MCP_PATH_SECRET` still
+  works when the new name is unset or empty, and logs a line at startup
+  naming its replacement. It is deprecated and goes away in a later breaking
+  release. The startup errors and the listening line name the new variable,
+  and so do the registry entry's endpoint URL and environment variable.
+
 ## 0.10.2 — 2026-12-08
 
 - Releases now run through mcp-kit's release workflow, which `release.yml`

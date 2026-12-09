@@ -96,7 +96,7 @@ public route breaks.
 
 The endpoint's only auth is a long random path segment (a capability URL)
 that only you know. A cloud-hosted client's vendor knows it too, once you add
-the URL there. Set it as `MCP_PATH_SECRET` in the server's environment. In
+the URL there. Set it as `PLEX_MCP_PATH_SECRET` in the server's environment. In
 http mode the server **refuses to start without one**. It also refuses one
 shorter than 16 characters or holding anything but letters, digits, `-`, `_`,
 `.` and `~`. The server accepts any path that contains the secret, so a secret
@@ -124,7 +124,7 @@ Rotate it any time, and right away if the URL ever leaks, because it is the
 only auth on an endpoint with write tools.
 
 1. Generate a new value with `openssl rand -hex 32`, set it as
-   `MCP_PATH_SECRET` (in the compose `.env`, for the Docker setup), and
+   `PLEX_MCP_PATH_SECRET` (in the compose `.env`, for the Docker setup), and
    recreate the container.
 2. If your proxy routes on the secret path, update that route to the new
    value.
@@ -135,7 +135,7 @@ only auth on an endpoint with write tools.
 - The secret path is the **only** auth. Anything that can reach the endpoint
   with it can read your library and make writes: mark watched, rate, edit
   playlists and collections. In http mode the server refuses to start without
-  `MCP_PATH_SECRET` (override with `MCP_ALLOW_NO_AUTH=1` only when the
+  `PLEX_MCP_PATH_SECRET` (override with `MCP_ALLOW_NO_AUTH=1` only when the
   listener is unreachable from untrusted networks).
 - **Any reverse proxy that forwards all paths publishes every path**,
   including bare `/mcp`. That is why the secret is enforced in-process rather

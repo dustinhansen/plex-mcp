@@ -222,7 +222,7 @@ services:
     environment:
       PLEX_URL: ${PLEX_URL:?}
       PLEX_TOKEN: ${PLEX_TOKEN:?}
-      MCP_PATH_SECRET: ${MCP_PATH_SECRET:?}
+      PLEX_MCP_PATH_SECRET: ${PLEX_MCP_PATH_SECRET:?}
 ```
 
 The port is published on `127.0.0.1` only, so nothing beyond this host can
@@ -243,7 +243,7 @@ PLEX_URL=http://<plex-host>:32400
 PLEX_TOKEN=<token>
 # Paste in the output of `openssl rand -hex 32`. It is the endpoint's only
 # auth, so treat it as a password.
-MCP_PATH_SECRET=<secret>
+PLEX_MCP_PATH_SECRET=<secret>
 ```
 
 To try it without compose:
@@ -251,11 +251,11 @@ To try it without compose:
 ```sh
 docker run --rm --hostname plex-mcp -p 127.0.0.1:8627:8627 \
   -e PLEX_URL=http://<plex-host>:32400 -e PLEX_TOKEN=<token> \
-  -e MCP_PATH_SECRET=$(openssl rand -hex 32) \
+  -e PLEX_MCP_PATH_SECRET=$(openssl rand -hex 32) \
   ghcr.io/dustinhansen/plex-mcp:latest
 ```
 
-The MCP endpoint is `http://127.0.0.1:8627/<MCP_PATH_SECRET>/mcp`. The secret is
+The MCP endpoint is `http://127.0.0.1:8627/<PLEX_MCP_PATH_SECRET>/mcp`. The secret is
 the only auth on a write-capable endpoint, so the server refuses to start
 in HTTP mode without one (`MCP_ALLOW_NO_AUTH=1` overrides, for listeners
 that are unreachable from untrusted networks).
@@ -276,7 +276,7 @@ that are unreachable from untrusted networks).
 | `MCP_TRANSPORT` | no | `stdio` (default) or `http` (any other value is refused at startup) |
 | `PORT` | no | HTTP listen port, an integer from 0 to 65535 (default 8627) |
 | `MCP_HOST` | no | HTTP listen address (default `127.0.0.1`, or `0.0.0.0` in the image) |
-| `MCP_PATH_SECRET` | http mode | capability-URL secret, required in http mode (at least 16 characters of letters, digits, `-`, `_`, `.` or `~`) |
+| `PLEX_MCP_PATH_SECRET` | http mode | capability-URL secret, required in http mode (at least 16 characters of letters, digits, `-`, `_`, `.` or `~`). `MCP_PATH_SECRET` is the deprecated name. The server reads it only when this one is unset or empty, and logs 1 line at startup when it does |
 | `MCP_ALLOW_NO_AUTH` | no | `1` to run http mode without a secret (trusted networks only) |
 | `PLEX_ALLOW_PLAYBACK` | no | `1` registers `list_clients` / `play_item` |
 | `PLEX_READ_ONLY` | no | `1` registers no write or playback tools, whatever `PLEX_ALLOW_PLAYBACK` says (`0`, empty or unset registers them) |
@@ -607,6 +607,21 @@ Plex, the common media-server companion apps, Ceph's 6800–7568 OSD range,
 Kubernetes' 30000–32767 NodePort range, and the crowded 3000/5000/8000/8080
 development-server ports. On a phone keypad, 627 spells MCP. If you need
 another, set `PORT`.
+
+### Path secret name
+
+The path secret is `PLEX_MCP_PATH_SECRET`, prefixed with the server's name. We
+made this decision because a generic name like `MCP_PATH_SECRET` collides as
+soon as you run plex-mcp in one compose stack with another MCP server that
+reads the same name. A stack that hands its containers secrets by bare name
+can then hold only 1 value for both servers.
+
+`MCP_PATH_SECRET` still works. plex-mcp is on npm, in the container image and
+in the MCP registry, so dropping the old name would break running
+deployments on their next pull. If you set only the old name, the server
+starts as before and logs 1 line naming `PLEX_MCP_PATH_SECRET` as its
+replacement. If you set both, the new name wins. The old name goes away in a
+later breaking release, and the CHANGELOG will say which.
 
 ### Runtime
 

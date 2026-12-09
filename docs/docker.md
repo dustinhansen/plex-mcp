@@ -16,7 +16,7 @@ services:
     environment:
       PLEX_URL: ${PLEX_URL:?}
       PLEX_TOKEN: ${PLEX_TOKEN:?}
-      MCP_PATH_SECRET: ${MCP_PATH_SECRET:?}
+      PLEX_MCP_PATH_SECRET: ${PLEX_MCP_PATH_SECRET:?}
 ```
 
 The port is published on `127.0.0.1` only, so nothing beyond this host can
@@ -35,11 +35,11 @@ PLEX_URL=http://<plex-host>:32400
 PLEX_TOKEN=<token>
 # Paste in the output of `openssl rand -hex 32`. It is the endpoint's only
 # auth, so treat it as a password.
-MCP_PATH_SECRET=<secret>
+PLEX_MCP_PATH_SECRET=<secret>
 ```
 
 Check it: `curl http://127.0.0.1:8627/health` → `ok`. The MCP endpoint is
-`http://127.0.0.1:8627/<MCP_PATH_SECRET>/mcp`.
+`http://127.0.0.1:8627/<PLEX_MCP_PATH_SECRET>/mcp`.
 
 ## Staying up to date
 

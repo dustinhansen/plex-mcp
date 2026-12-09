@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.11.0 — 2026-12-09
+
 - The path secret is now `PLEX_MCP_PATH_SECRET`. `MCP_PATH_SECRET` still
   works when the new name is unset or empty, and logs a line at startup
   naming its replacement. It is deprecated and goes away in a later breaking

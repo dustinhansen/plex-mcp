@@ -225,8 +225,8 @@ repository. gitleaks is a check I run by hand before a release, and it has no
 CI job. I made this decision because a CI job would mostly look for the same
 token shapes push protection already blocks. The main thing gitleaks adds is
 its `generic-api-key` rule, and in this repository's history that rule has only
-flagged a test fixture. `.gitleaks.toml` allows that one fixture (the path
-secret in `test/server.test.ts`, matched by rule, file and value) and keeps
+flagged test fixtures. `.gitleaks.toml` allows those fixtures (the made-up path
+secrets in `test/server.test.ts`, matched by rule, file and value) and keeps
 every default rule, so `gitleaks git .` and `gitleaks dir .` both report no
 leaks. Treat any finding as real until you've checked it.
 

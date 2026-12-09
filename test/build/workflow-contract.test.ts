@@ -6,14 +6,16 @@
 // only reliable place to catch it.
 //
 // The guarantees any workflow should keep (pinned actions, job timeouts, no
-// fork-exposed trigger, a read-only default token, and write scopes and
-// secrets only where an allowlist names them) come from mcp-kit's workflow
-// contract, with this repo's allowlists. The rest of this file is the
-// release's own shape, which only this repo's release.yml has.
+// fork-exposed trigger, a read-only default token, write scopes and secrets
+// only where an allowlist names them, and no automatic setup-node cache in the
+// jobs this repo names) come from mcp-kit's workflow contract, with this
+// repo's lists. The kit's own tests show each of those fails when broken. The
+// rest of this file is the release's own shape, which only this repo's
+// release.yml has.
 //
-// Each guarantee is asserted to hold over the real tree and shown to fail on a
-// mutation of the real files, so a sweep that has quietly stopped matching
-// anything cannot pass for one that holds.
+// Each of this file's own checks, and each allowlist, is asserted to hold over
+// the real tree and shown to fail on a mutation of the real files, so a sweep
+// that has quietly stopped matching anything cannot pass for one that holds.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -27,6 +29,7 @@ import {
   writeScopeViolations,
   WORKFLOWS_DIR,
   type SecretGrant,
+  type UncachedJob,
   type Workflow,
   type WriteGrant,
 } from "@dustinhansen/mcp-kit";
@@ -125,6 +128,16 @@ const WRITE_ALLOWLIST: WriteGrant[] = [
   ["release.yml", "image", "attestations"],
   ["release.yml", "image", "id-token"],
   ["release.yml", "registry", "id-token"],
+];
+
+// setup-node turns on an npm cache by itself when package.json names a
+// packageManager (top level or under devEngines), so the release jobs that
+// install from the lockfile alone set package-manager-cache: false on every
+// setup-node step. Then a later packageManager field in package.json cannot
+// bring a cache into either job.
+const UNCACHED_SETUP_NODE: UncachedJob[] = [
+  ["release.yml", "verify"],
+  ["release.yml", "npm"],
 ];
 
 // The checks a pull request reports, by the names GitHub gives them: the job
@@ -444,6 +457,7 @@ test("every workflow keeps mcp-kit's workflow contract with this repo's allowlis
       root: repoRoot,
       writeAllowlist: WRITE_ALLOWLIST,
       secretAllowlist: SECRET_ALLOWLIST,
+      uncachedJobs: UNCACHED_SETUP_NODE,
       mustRead: [`${WORKFLOWS_DIR}/${CI}`, `${WORKFLOWS_DIR}/${RELEASE}`],
     }),
     [],

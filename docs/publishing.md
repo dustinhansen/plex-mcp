@@ -46,7 +46,9 @@ between that RC and 0.10.0.
       at the end of the image entry's `identifier`
       (`ghcr.io/dustinhansen/plex-mcp:v<version>`). The image entry has no
       `version` field of its own, because the registry rejects one.
-- [ ] Turn `## Unreleased` in `CHANGELOG.md` into `## <version> — <date>`.
+- [ ] Turn `## Unreleased` in `CHANGELOG.md` into `## <version> — <date>`,
+      then add a new empty `## Unreleased` heading above it so the next
+      change has somewhere to go.
 - [ ] `npm test`. It checks that the handshake, both `server.json` version
       fields and the image tag agree with `package.json`.
 - [ ] `npm run smoke` against a server you are allowed to change.

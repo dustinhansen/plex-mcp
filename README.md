@@ -301,15 +301,19 @@ that are unreachable from untrusted networks).
 
 ## Verifying what you install
 
-Both artifacts are built and published by `release.yml` from a tagged commit
-of this repository, and each carries provenance that says so.
+Both artifacts are built and published from a tagged commit of this
+repository, and each carries provenance that says so. `release.yml` runs the
+release through [mcp-kit](https://www.npmjs.com/package/@dustinhansen/mcp-kit)'s
+release workflow, so the image's attestation is signed by that workflow.
 
 - **npm.** The package page on npmjs.com shows a provenance badge for each
   version. In a project that has the package installed, `npm audit signatures`
   checks the registry signatures and the provenance attestation.
 - **Image.** `gh attestation verify
-  oci://ghcr.io/dustinhansen/plex-mcp:vX.Y.Z --repo dustinhansen/plex-mcp`
-  checks the image's build provenance against this repository.
+  oci://ghcr.io/dustinhansen/plex-mcp:vX.Y.Z --repo dustinhansen/plex-mcp
+  --signer-repo dustinhansen-homelab/mcp-kit` checks that the image's build
+  provenance names this repository and was signed by the kit's release
+  workflow.
 
 ## CI and releases
 
@@ -325,21 +329,23 @@ to `main` and on demand, on GitHub-hosted runners only:
   each on a runner of that architecture with no emulation, then booted
   against a local Plex fixture.
 - `server-json`: `server.json` checked by the MCP registry's validate
-  endpoint with `mcp-publisher validate`, the same pinned release
-  `release.yml` publishes with. It sends the file to the registry and
+  endpoint with `mcp-publisher validate`, the same pinned release the
+  release workflow publishes with. It sends the file to the registry and
   publishes nothing.
 
 Its token is read-only and no job reads a secret, so a pull request from a
 fork runs every check. `test/build/workflow-contract.test.ts`, part of
 `npm test`, holds both workflows to their shape: actions pinned to full commit
 SHAs, a timeout on every job, a read-only default token, and write scopes and
-release secrets only where an allowlist names them.
+secrets only where an allowlist names them.
 
 `.github/workflows/release.yml` runs only when a GitHub release is published
-by hand. It re-runs the CI checks against the tag, checks the tag against
-every version field, then stages the npm version and publishes the image. The
-npm version goes live once I approve it on npm with 2FA. After that I approve
-the `registry` job, which publishes the registry entry:
+by hand. It re-runs the CI checks against the tag, then calls mcp-kit's
+release workflow, pinned to the kit version `package.json` installs. That
+workflow checks the tag against every version field, then stages the npm
+version and publishes the image. The npm version goes live once I approve it
+on npm with 2FA. After that I approve the `registry` job, which publishes the
+registry entry:
 
 | release | npm `@dustinhansen/plex-mcp` | image `ghcr.io/dustinhansen/plex-mcp` | MCP registry |
 |---|---|---|---|

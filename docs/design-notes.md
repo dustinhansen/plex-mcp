@@ -194,7 +194,7 @@ published release is immutable, so a file the registry rejects at that point
 can only be fixed by shipping the next version. The schema alone doesn't catch
 everything the registry refuses, and without the check a release's own publish
 would be the registry's first look at the file. So the `server-json` CI job
-runs `mcp-publisher validate` at the version `release.yml` pins. Because
+runs `mcp-publisher validate` at the version the release workflow pins. Because
 `release.yml` runs the CI checks first, every release asks again before it
 publishes.
 
@@ -202,9 +202,10 @@ I rejected a one-off check before the first release, because every later
 release edits the file. I also rejected a check only inside `release.yml`,
 because it would run for the first time during the first release, and from
 then on it would fail only after the version was already tagged. The job's
-download URL and SHA-256 are `release.yml`'s, and the workflow contract test
-fails if they differ, so moving to a new `mcp-publisher` means editing both
-workflows. The cost is 1 call to the registry per CI run, and while the
+download URL and SHA-256 are the ones in mcp-kit's `server-release.yml` at the
+version `release.yml` pins. The kit's npm package doesn't ship that file, so
+no test here can compare the two, and when I move the kit pin I check them by
+hand. The cost is 1 call to the registry per CI run, and while the
 registry is down the check fails until someone re-runs it.
 
 ## Public history
@@ -424,10 +425,13 @@ them in a package other MCP servers can share because checks are the code
 that drifts. A check gains a rule each time a repo finds a new problem, so
 with a copy in each server, every fix has to be made more than once. The
 runtime code changes much less often, so it stays in this repo and adds no
-dependency. The release's own checks (its jobs and their guards) stay here
-too, because only this repo's `release.yml` has them. The kit is pinned to an
-exact version because until 1.0 a kit release can change a check's rules, and
-that change should reach this repo as a pull request.
+dependency. The release jobs live in the kit too, as a workflow `release.yml`
+calls, for the same reason: they're identical in every server. The kit is
+pinned to an exact version because until 1.0 a kit release can change a
+check's rules, and that change should reach this repo as a pull request.
+`release.yml` pins the workflow to a commit and names its kit version in a
+comment, and `npm test` fails when that version isn't the one `package.json`
+installs.
 
 Out of scope: media mutation of any kind (see [Safety model](../README.md#safety-model))
 and Plex server administration.

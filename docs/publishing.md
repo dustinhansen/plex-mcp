@@ -80,8 +80,9 @@ between that RC and 0.10.0.
 
       Check that the run it picks is for `v$VERSION`.
 
-      Its jobs run in this order: `ci` (the pull request checks, against the
-      tag), `verify` (the tag against every version field), then `npm` (which
+      Its first job is `ci` (the pull request checks, against the tag). Then
+      mcp-kit's release workflow runs, and its jobs show under `release /`:
+      `verify` (the tag against every version field), then `npm` (which
       stages the version) and the two `image-build` legs side by side,
       `image`, and last `registry`, which waits for my approval in step 4.
 
@@ -128,7 +129,8 @@ between that RC and 0.10.0.
 - [ ] The image's build provenance:
 
       ```sh
-      gh attestation verify "oci://ghcr.io/dustinhansen/plex-mcp:v$VERSION" --repo dustinhansen/plex-mcp
+      gh attestation verify "oci://ghcr.io/dustinhansen/plex-mcp:v$VERSION" --repo dustinhansen/plex-mcp \
+        --signer-repo dustinhansen-homelab/mcp-kit
       ```
 - [ ] The registry listing (final releases only):
 
@@ -229,13 +231,15 @@ cannot see.
   again, which fails on a version npm holds, so publish the registry entry by
   hand. Once the approved version is live, run this from a checkout with no
   local changes, since `publish` reads the checked-out `server.json`. It uses
-  the `mcp-publisher` that `release.yml` pins, checked against the release's
-  checksums:
+  the `mcp-publisher` pinned in mcp-kit's release workflow, at the kit commit
+  `release.yml` calls. The script checks it against the release's checksums:
 
   ```sh
   git switch --detach "v<version>"
   npm view "@dustinhansen/plex-mcp@<version>" version
-  MCP=$(sed -n 's|.*registry/releases/download/\(v[0-9.]*\)/mcp-publisher.*|\1|p' .github/workflows/release.yml)
+  KIT=$(sed -n 's|.*/server-release\.yml@\([0-9a-f]\{40\}\).*|\1|p' .github/workflows/release.yml)
+  MCP=$(gh api "repos/dustinhansen-homelab/mcp-kit/contents/.github/workflows/server-release.yml?ref=$KIT" --jq .content \
+    | base64 --decode | sed -n 's|.*registry/releases/download/\(v[0-9.]*\)/mcp-publisher.*|\1|p')
   OSARCH="$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
   BIN=$(mktemp -d)
   gh release download "$MCP" --repo modelcontextprotocol/registry --dir "$BIN" \
@@ -256,7 +260,7 @@ cannot see.
 - **The `registry` job failed.** Re-run that job alone:
 
   ```sh
-  JOB=$(gh run view <run-id> --json jobs --jq '.jobs[] | select(.name == "registry") | .databaseId')
+  JOB=$(gh run view <run-id> --json jobs --jq '.jobs[] | select(.name == "release / registry") | .databaseId')
   gh run rerun --job "$JOB"
   ```
 

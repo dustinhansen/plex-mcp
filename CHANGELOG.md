@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Releases now run through mcp-kit's release workflow, which `release.yml`
+  calls once CI passes, so the image's build provenance is signed by that
+  workflow rather than this repository's. From this release on, verify the
+  image with `--signer-repo dustinhansen-homelab/mcp-kit` added:
+  `gh attestation verify oci://ghcr.io/dustinhansen/plex-mcp:vX.Y.Z --repo dustinhansen/plex-mcp --signer-repo dustinhansen-homelab/mcp-kit`.
+  Images from 0.10.1 and earlier still verify with the old command. The npm
+  package, its provenance and the registry entry don't change.
+
 ## 0.10.1 — 2026-12-08
 
 - The `set_watched` description no longer says marking watched records a

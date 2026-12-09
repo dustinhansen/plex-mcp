@@ -17,10 +17,12 @@
  *   PORT           http mode listen port, 0 to 65535 (default 8627)
  *   MCP_HOST       http mode listen address (default 127.0.0.1). The image
  *                  sets 0.0.0.0
- *   MCP_PATH_SECRET  capability-URL secret, REQUIRED in http mode. Any request
- *                    path containing it is served as /mcp (for public proxies).
- *                    It is the only auth on a write-capable endpoint. At least
- *                    16 characters of letters, digits, -, _, . or ~.
+ *   PLEX_MCP_PATH_SECRET  capability-URL secret, REQUIRED in http mode. Any
+ *                    request path containing it is served as /mcp (for public
+ *                    proxies). It is the only auth on a write-capable endpoint.
+ *                    At least 16 characters of letters, digits, -, _, . or ~.
+ *                    MCP_PATH_SECRET is the deprecated name, read when
+ *                    PLEX_MCP_PATH_SECRET is unset or empty
  *   MCP_ALLOW_NO_AUTH=1  explicit opt-out of that requirement. Only safe when
  *                    the listener is not reachable from an untrusted network
  *   PLEX_ALLOW_PLAYBACK=1  register list_clients / play_item (off by default)
@@ -117,12 +119,19 @@ const options: ServerOptions = {
 };
 const surface = options.readOnly ? " (read-only)" : "";
 if (mode === "http") {
-  const pathSecret = process.env.MCP_PATH_SECRET || undefined;
+  // PLEX_MCP_PATH_SECRET wins, and MCP_PATH_SECRET is the deprecated
+  // fallback. The warning names the replacement and leaves the value out.
+  const prefixedSecret = process.env.PLEX_MCP_PATH_SECRET || undefined;
+  const deprecatedSecret = process.env.MCP_PATH_SECRET || undefined;
+  const pathSecret = prefixedSecret ?? deprecatedSecret;
+  if (!prefixedSecret && deprecatedSecret) {
+    console.error("MCP_PATH_SECRET is deprecated. Set PLEX_MCP_PATH_SECRET instead, which takes the same value.");
+  }
   // Refuse to serve write-capable tools with no auth. A missing env var must
   // fail loudly rather than silently publishing an open endpoint.
   if (!pathSecret && process.env.MCP_ALLOW_NO_AUTH !== "1") {
     console.error(
-      "MCP_PATH_SECRET is required in http mode. It is the only auth on a " +
+      "PLEX_MCP_PATH_SECRET is required in http mode. It is the only auth on a " +
         "write-capable endpoint. Set it, or set MCP_ALLOW_NO_AUTH=1 if this " +
         "listener is unreachable from untrusted networks."
     );
@@ -134,7 +143,7 @@ if (mode === "http") {
   // or # never matches at all). The message leaves the value out.
   if (pathSecret && !/^[A-Za-z0-9._~-]{16,}$/.test(pathSecret)) {
     console.error(
-      "MCP_PATH_SECRET must be at least 16 characters of letters, digits, " +
+      "PLEX_MCP_PATH_SECRET must be at least 16 characters of letters, digits, " +
         "-, _, . or ~ (openssl rand -hex 32 makes one)"
     );
     process.exit(1);
@@ -168,7 +177,7 @@ if (mode === "http") {
   // The secret stays out of the log, but the path shows where it goes, so the
   // logged URL is one a client can use once the placeholder is filled in.
   const [endpointPath, authNote] = pathSecret
-    ? ["/<MCP_PATH_SECRET>/mcp", ""]
+    ? ["/<PLEX_MCP_PATH_SECRET>/mcp", ""]
     : ["/mcp", ". UNAUTHENTICATED (MCP_ALLOW_NO_AUTH=1)"];
   console.error(
     `plex-mcp ${version} listening on http://${address.family === "IPv6" ? `[${address.address}]` : address.address}:${address.port}${endpointPath}: ` +

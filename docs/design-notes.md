@@ -242,6 +242,21 @@ Kubernetes' 30000–32767 NodePort range, and the crowded 3000/5000/8000/8080
 development-server ports. On a phone keypad, 627 spells MCP. If you need
 another, set `PORT`.
 
+## Path secret name
+
+The path secret is `PLEX_MCP_PATH_SECRET`, prefixed with the server's name. I
+made this decision because a generic name like `MCP_PATH_SECRET` collides as
+soon as you run plex-mcp in one compose stack with another MCP server that
+reads the same name. A stack that hands its containers secrets by bare name
+can then hold only 1 value for both servers.
+
+`MCP_PATH_SECRET` still works. plex-mcp is on npm, in the container image and
+in the MCP registry, so dropping the old name would break running
+deployments on their next pull. If you set only the old name, the server
+starts as before and logs 1 line naming `PLEX_MCP_PATH_SECRET` as its
+replacement. If you set both, the new name wins. The old name goes away in a
+later breaking release, and the CHANGELOG will say which.
+
 ## Runtime
 
 The server runs as emitted JavaScript. I ship it that way so an install

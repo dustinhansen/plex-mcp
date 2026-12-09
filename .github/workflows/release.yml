@@ -7,8 +7,8 @@ on:
   release:
     types: [published]
 
-# Each job that writes asks for its own scope below; everything else gets the
-# checkout's read.
+# The release job grants the called workflow's jobs their own scopes below.
+# Everything else gets the checkout's read.
 permissions:
   contents: read
 
@@ -18,267 +18,26 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  IMAGE: ghcr.io/dustinhansen/plex-mcp
-
 jobs:
   # The same checks a pull request runs, against the tagged commit.
   ci:
     uses: ./.github/workflows/ci.yml
 
-  # The tag is v plus every version field, and the release's prerelease flag
-  # agrees with the version. Everything after this trusts both.
-  verify:
+  # Everything after CI comes from mcp-kit's release workflow: the tag check,
+  # the staged npm version, the multi-arch image and its attestation, and the
+  # MCP registry entry. Its jobs read this run's release, checkout and registry
+  # environment, so npm's trusted publisher still names this file. The pin is
+  # the commit of the kit release package.json installs, because the called
+  # verify job runs that installed copy of the tag check. The scopes are
+  # exactly what the called jobs ask for between them.
+  release:
     needs: ci
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # setup-node turns on an npm cache by itself once package.json names a
-      # packageManager (top level or under devEngines), so this job turns it
-      # off by name.
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 22
-          package-manager-cache: false
-      # The check comes from the mcp-kit dev dependency. The install runs no
-      # package's install scripts and uses no dependency cache, since every
-      # later job trusts what this one passed.
-      - run: npm ci --ignore-scripts
-      - env:
-          TAG: ${{ github.ref_name }}
-          PRERELEASE: ${{ github.event.release.prerelease }}
-        run: node scripts/verify-release-tag.ts "$TAG" "$PRERELEASE"
-
-  # Trusted publishing, with provenance (publishConfig.provenance refuses a
-  # publish without it). npm authenticates through the OIDC exchange alone, so
-  # the job reads no secret. The version is staged, not published: it goes live
-  # only once someone with publish rights approves it on npm with 2FA, which no
-  # workflow can do.
-  npm:
-    needs: verify
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    uses: dustinhansen-homelab/mcp-kit/.github/workflows/server-release.yml@79d27b646b4ec0bd8b6617f9eedc139e8c4078ac # v0.4.0
     permissions:
       contents: read
       id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Node 24 ships an npm new enough for trusted publishing and npm stage.
-      # No dependency cache: a publishing job installs from the lockfile alone.
-      # The cache is off by name, as in the verify job.
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-          registry-url: https://registry.npmjs.org
-          package-manager-cache: false
-      - name: Check npm can stage through OIDC
-        run: |
-          IFS=. read -r major minor _ <<< "$(npm --version)"
-          if (( major < 11 || (major == 11 && minor < 15) )); then
-            echo "npm $(npm --version) is older than 11.15.0, the first with npm stage" >&2
-            exit 1
-          fi
-      - run: npm ci
-      - env:
-          DIST_TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
-        run: npm stage publish --tag "$DIST_TAG"
-
-  # One leg per platform, each on a runner of that architecture so arm64 needs
-  # no QEMU. A leg pushes its image by digest only; the image job names it.
-  image-build:
-    needs: verify
-    runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      matrix:
-        platform: [linux/amd64, linux/arm64]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      # Only the labels are used: the image job applies the tags. The semver
-      # rule is what gives org.opencontainers.image.version its value, 0.9.0
-      # for the tag v0.9.0.
-      - id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: ${{ env.IMAGE }}
-          tags: type=semver,pattern={{version}}
-      - id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: ${{ matrix.platform }}
-          provenance: mode=max
-          sbom: true
-          # The OCI labels, org.opencontainers.image.revision among them, go in
-          # each platform image's config, where `docker inspect` reads them.
-          labels: ${{ steps.meta.outputs.labels }}
-          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
-      - env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/digests"
-          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: digest-${{ matrix.platform == 'linux/arm64' && 'arm64' || 'amd64' }}
-          path: ${{ runner.temp }}/digests/*
-          if-no-files-found: error
-          retention-days: 1
-
-  # Both legs merged into one multi-arch manifest under the release's tag, then
-  # attested, so `gh attestation verify oci://ghcr.io/dustinhansen/plex-mcp:vX.Y.Z`
-  # checks the image the way npm provenance checks the package.
-  image:
-    needs: image-build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
       packages: write
       attestations: write
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          pattern: digest-*
-          path: ${{ runner.temp }}/digests
-          merge-multiple: true
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Merge the platforms under the release tag
-        id: manifest
-        working-directory: ${{ runner.temp }}/digests
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          sources=()
-          for digest in *; do sources+=("$IMAGE@sha256:$digest"); done
-          docker buildx imagetools create --tag "$IMAGE:$TAG" "${sources[@]}"
-          set -o pipefail
-          manifest=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' | jq -er .digest)
-          echo "digest=$manifest" >> "$GITHUB_OUTPUT"
-      # No floating :X.Y or :X tags before 1.0, where a minor bump can break.
-      - name: Move :latest to this release
-        if: ${{ !github.event.release.prerelease }}
-        env:
-          TAG: ${{ github.ref_name }}
-        run: docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$TAG"
-      # A storage record needs an organization-owned repository, and this one
-      # is a personal account's.
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.manifest.outputs.digest }}
-          push-to-registry: true
-          create-storage-record: false
-
-  # The registry looks up both packages as it validates server.json: the npm
-  # version, through npm's propagation lag, and the image, pulled anonymously.
-  # So this waits for both jobs, and for the registry environment's reviewer,
-  # who approves it once the staged npm version is approved and live. It is its
-  # own job so "Re-run failed jobs" can retry it alone: npm will not take the
-  # same version twice. A prerelease is never listed. The timeout fits all
-  # three steps' full backoff, 465s each.
-  registry:
-    needs: [npm, image]
-    if: ${{ !github.event.release.prerelease }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      id-token: write
-    environment: registry
-    env:
-      BACKOFF: 15 30 60 120 240
-    steps:
-      # The npm job only staged the version, so it is live only if someone
-      # approved it. Approving this job first is the usual slip, and the
-      # registry would otherwise refuse server.json with a less useful error.
-      - name: Check the version is live on npm
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          spec="@dustinhansen/plex-mcp@${TAG#v}"
-          live() {
-            npm view "$spec" version > /dev/null 2>&1
-          }
-          for wait in $BACKOFF; do
-            live && exit 0
-            echo "npm has no $spec yet; retrying in ${wait}s"
-            sleep "$wait"
-          done
-          live && exit 0
-          echo "::error::npm has no $spec, so the registry would reject server.json. Approve the staged version with \"npm stage approve\" or under Staged Packages on npmjs.com, then re-run this job with \"Re-run failed jobs\"."
-          exit 1
-      # The registry rejects an image it cannot pull anonymously. The package
-      # takes this repo's visibility when a workflow creates it, but someone can
-      # make it private later in its settings page, outside this workflow. So
-      # this asks the same question first, with no login and an empty
-      # credential store, and says what to do when the answer is no. No
-      # packages: read either: a token would answer a different question. It
-      # retries so that one transient GHCR error does not fail the release.
-      - name: Check the image is publicly pullable
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          export DOCKER_CONFIG="$RUNNER_TEMP/docker-anonymous"
-          mkdir -p "$DOCKER_CONFIG"
-          # Plugins, not credentials: keeps a per-user buildx install findable.
-          if [ -d "$HOME/.docker/cli-plugins" ]; then
-            ln -s "$HOME/.docker/cli-plugins" "$DOCKER_CONFIG/cli-plugins"
-          fi
-          inspect() {
-            docker buildx imagetools inspect "$IMAGE:$TAG" > /dev/null
-          }
-          for wait in $BACKOFF; do
-            inspect && exit 0
-            echo "anonymous pull of $IMAGE:$TAG refused; retrying in ${wait}s"
-            sleep "$wait"
-          done
-          inspect && exit 0
-          echo "::error::$IMAGE:$TAG cannot be pulled anonymously, so the registry would reject server.json. If the package is private, make it public at https://github.com/users/dustinhansen/packages/container/plex-mcp/settings (Danger Zone, Change visibility), then re-run this job with \"Re-run failed jobs\"."
-          exit 1
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install mcp-publisher v1.8.1
-        env:
-          URL: https://github.com/modelcontextprotocol/registry/releases/download/v1.8.1/mcp-publisher_linux_amd64.tar.gz
-          SHA256: a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc
-        run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/mcp-publisher.tar.gz" "$URL"
-          echo "$SHA256  $RUNNER_TEMP/mcp-publisher.tar.gz" | sha256sum --check
-          tar -xzf "$RUNNER_TEMP/mcp-publisher.tar.gz" -C "$RUNNER_TEMP" mcp-publisher
-      # Each attempt logs in again, so a registry token minted before a long
-      # wait cannot expire under the publish that follows it.
-      - name: Publish server.json, retrying while npm propagates
-        run: |
-          publish() {
-            "$RUNNER_TEMP/mcp-publisher" login github-oidc && "$RUNNER_TEMP/mcp-publisher" publish
-          }
-          for wait in $BACKOFF; do
-            publish && exit 0
-            echo "publish failed; retrying in ${wait}s"
-            sleep "$wait"
-          done
-          publish
+    with:
+      image: ghcr.io/dustinhansen/plex-mcp
+      package-settings-url: https://github.com/users/dustinhansen/packages/container/plex-mcp/settings

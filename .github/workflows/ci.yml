@@ -91,7 +91,8 @@ jobs:
   # schema and the registry's semantic rules, with no login and nothing
   # published. A release publishes the server.json in its tagged commit, so a
   # rejection there can only be fixed in a new version. The URL and SHA-256
-  # match release.yml's, which the workflow contract test holds them to.
+  # match the ones in mcp-kit's server-release.yml at the version release.yml
+  # pins.
   server-json:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

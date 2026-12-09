@@ -284,15 +284,19 @@ that are unreachable from untrusted networks).
 
 ## Verifying what you install
 
-Both artifacts are built and published by `release.yml` from a tagged commit
-of this repository, and each carries provenance that says so.
+Both artifacts are built and published from a tagged commit of this
+repository, and each carries provenance that says so. `release.yml` runs the
+release through [mcp-kit](https://www.npmjs.com/package/@dustinhansen/mcp-kit)'s
+release workflow, so the image's attestation is signed by that workflow.
 
 - **npm.** The package page on npmjs.com shows a provenance badge for each
   version. In a project that has the package installed, `npm audit signatures`
   checks the registry signatures and the provenance attestation.
 - **Image.** `gh attestation verify
-  oci://ghcr.io/dustinhansen/plex-mcp:vX.Y.Z --repo dustinhansen/plex-mcp`
-  checks the image's build provenance against this repository.
+  oci://ghcr.io/dustinhansen/plex-mcp:vX.Y.Z --repo dustinhansen/plex-mcp
+  --signer-repo dustinhansen-homelab/mcp-kit` checks that the image's build
+  provenance names this repository and was signed by the kit's release
+  workflow.
 
 ## CI and releases
 
@@ -308,21 +312,23 @@ to `main` and on demand, on GitHub-hosted runners only:
   each on a runner of that architecture with no emulation, then booted
   against a local Plex fixture.
 - `server-json`: `server.json` checked by the MCP registry's validate
-  endpoint with `mcp-publisher validate`, the same pinned release
-  `release.yml` publishes with. It sends the file to the registry and
+  endpoint with `mcp-publisher validate`, the same pinned release the
+  release workflow publishes with. It sends the file to the registry and
   publishes nothing.
 
 Its token is read-only and no job reads a secret, so a pull request from a
 fork runs every check. `test/build/workflow-contract.test.ts`, part of
 `npm test`, holds both workflows to their shape: actions pinned to full commit
 SHAs, a timeout on every job, a read-only default token, and write scopes and
-release secrets only where an allowlist names them.
+secrets only where an allowlist names them.
 
 `.github/workflows/release.yml` runs only when a GitHub release is published
-by hand. It re-runs the CI checks against the tag, checks the tag against
-every version field, then stages the npm version and publishes the image. The
-npm version goes live once I approve it on npm with 2FA. After that I approve
-the `registry` job, which publishes the registry entry:
+by hand. It re-runs the CI checks against the tag, then calls mcp-kit's
+release workflow, pinned to the kit version `package.json` installs. That
+workflow checks the tag against every version field, then stages the npm
+version and publishes the image. The npm version goes live once I approve it
+on npm with 2FA. After that I approve the `registry` job, which publishes the
+registry entry:
 
 | release | npm `@dustinhansen/plex-mcp` | image `ghcr.io/dustinhansen/plex-mcp` | MCP registry |
 |---|---|---|---|
@@ -554,7 +560,7 @@ published release is immutable, so a file the registry rejects at that point
 can only be fixed by shipping the next version. The schema alone doesn't catch
 everything the registry refuses, and without the check a release's own publish
 would be the registry's first look at the file. So the `server-json` CI job
-runs `mcp-publisher validate` at the version `release.yml` pins. Because
+runs `mcp-publisher validate` at the version the release workflow pins. Because
 `release.yml` runs the CI checks first, every release asks again before it
 publishes.
 
@@ -562,9 +568,10 @@ We rejected a one-off check before the first release, because every later
 release edits the file. We also rejected a check only inside `release.yml`,
 because it would run for the first time during the first release, and from
 then on it would fail only after the version was already tagged. The job's
-download URL and SHA-256 are `release.yml`'s, and the workflow contract test
-fails if they differ, so moving to a new `mcp-publisher` means editing both
-workflows. The cost is 1 call to the registry per CI run, and while the
+download URL and SHA-256 are the ones in mcp-kit's `server-release.yml` at the
+version `release.yml` pins. The kit's npm package doesn't ship that file, so
+no test here can compare the two, and when I move the kit pin I check them by
+hand. The cost is 1 call to the registry per CI run, and while the
 registry is down the check fails until someone re-runs it.
 
 ### Public history
@@ -784,10 +791,13 @@ them in a package other MCP servers can share because checks are the code
 that drifts. A check gains a rule each time a repo finds a new problem, so
 with a copy in each server, every fix has to be made more than once. The runtime
 code changes much less often, so it stays in this repo and adds no
-dependency. The release's own checks (its jobs and their guards) stay here
-too, because only this repo's `release.yml` has them. The kit is pinned to an exact version
-because until 1.0 a kit release can change a check's rules, and that change
-should reach this repo as a pull request.
+dependency. The release jobs live in the kit too, as a workflow `release.yml`
+calls, for the same reason: they're identical in every server. The kit is
+pinned to an exact version because until 1.0 a kit release can change a
+check's rules, and that change should reach this repo as a pull request.
+`release.yml` pins the workflow to a commit and names its kit version in a
+comment, and `npm test` fails when that version isn't the one `package.json`
+installs.
 
 Out of scope: media mutation of any kind (see [Safety model](#safety-model)),
 Plex server administration, and \*arr-stack integration.

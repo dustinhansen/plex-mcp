@@ -1,16 +1,23 @@
 # gitleaks config for a hand-run scan: `gitleaks git .` or `gitleaks dir .`.
-# It keeps every default rule and allows one known fixture.
+# It keeps every default rule and allows the made-up path secrets in
+# test/server.test.ts.
 
 [extend]
 useDefault = true
 
-# The test path secret in test/server.test.ts is 0123456789abcdef repeated, the
-# shape `openssl rand -hex 32` makes. All 3 conditions must hold: the
-# generic-api-key rule, that file and that value. Without targetRules, a global
-# allowlist with paths would skip the whole file for every rule.
+# The path secrets in test/server.test.ts are made-up values: 0123456789abcdef
+# and fedcba9876543210 repeated, the shape `openssl rand -hex 32` makes, and
+# abcdefghij/klmnopqrs, which the server rejects because it holds a slash. All 3
+# conditions must hold: the generic-api-key rule, that file and one of those
+# values. Without targetRules, a global allowlist with paths would skip the
+# whole file for every rule.
 [[allowlists]]
-description = "pathSecret test fixture"
+description = "path secret test fixtures"
 targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''^test/server\.test\.ts$''']
-regexes = ['''^0123456789abcdef$''']
+regexes = [
+  '''^0123456789abcdef$''',
+  '''^fedcba9876543210$''',
+  '''^abcdefghij/klmnopqrs$''',
+]

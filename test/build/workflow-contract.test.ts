@@ -1,5 +1,5 @@
 // The safety contract for .github/workflows/, read from the raw YAML source
-// rather than a full parser, so it needs no dependency and reads in one file.
+// rather than a full parser, so it needs no YAML dependency.
 // A floating action tag, a job with no timeout, a trigger that hands fork code
 // the base repository's context, or a token broader than it needs changes
 // nothing visible until it is misused, so the PR that introduces one is the
@@ -13,7 +13,10 @@
 // workflow, which release.yml calls, and mcp-kit.test.ts holds that call to
 // the installed kit version. The rest of this file is ci.yml's own shape: the
 // check names a ruleset waits on, and the registry validation every pull
-// request runs.
+// request runs. Those checks find blocks, jobs and comments with the kit's own
+// readers, so they see ci.yml's structure as the kit's checks do. Steps and
+// uses: lines are read here, because the kit does not export its readers
+// for them.
 //
 // Each of this file's own checks, and each allowlist, is asserted to hold over
 // the real tree and shown to fail on a mutation of the real files, so a sweep
@@ -26,10 +29,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  blockEntries,
   checkWorkflowContract,
+  childBlock,
+  jobBlocks,
   secretViolations,
   SERVER_RELEASE,
   writeScopeViolations,
+  withoutComment,
   WORKFLOWS_DIR,
   type SecretGrant,
   type Workflow,
@@ -39,7 +46,6 @@ import {
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const workflowsDir = join(repoRoot, WORKFLOWS_DIR);
 
-type Block = { inline: string; body: string };
 type Sweep = (dir: string) => string[];
 type Mutation = [name: string, from: string, to: string, sweep: Sweep, expected: string | string[]];
 
@@ -55,59 +61,6 @@ function* eachWorkflow(dir: string) {
   }
 }
 
-// The lines directly under a `key:` declared at `indent` spaces, stopping at
-// the next line whose own indent is no deeper. A blank line or a comment does
-// not end the block, since YAML lets either sit anywhere inside one, and a
-// comment at the key's own indent would otherwise hide the grant below it.
-// `inline` is whatever follows the key on its own line.
-function childBlock(source: string, key: string, indent: number): Block | null {
-  const prefix = " ".repeat(indent);
-  const lines = source.split("\n");
-  const at = lines.findIndex((line) => line === `${prefix}${key}:` || line.startsWith(`${prefix}${key}: `));
-  if (at === -1) return null;
-
-  const body: string[] = [];
-  for (let i = at + 1; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (line.trim() !== "" && !line.trim().startsWith("#") && line.match(/^ */)![0].length <= indent) break;
-    body.push(line);
-  }
-  return { inline: lines[at].slice(prefix.length + key.length + 1).trim(), body: body.join("\n") };
-}
-
-// Each job under `jobs:`, as its key and the raw text of its own block. A
-// quoted key or a trailing comment on the header is still a header: without
-// that, `deploy: # why` folds into the job above and its grants are never
-// read.
-function jobBlocks(source: string) {
-  const jobsBlock = childBlock(source, "jobs", 0);
-  if (jobsBlock === null) return [];
-
-  const jobs: Array<{ name: string; lines: string[] }> = [];
-  let current: { name: string; lines: string[] } | null = null;
-  for (const line of jobsBlock.body.split("\n")) {
-    const header = line.match(/^ {2}["']?([A-Za-z0-9_-]+)["']?:(?:\s+#.*)?\s*$/);
-    if (header) {
-      if (current) jobs.push(current);
-      current = { name: header[1], lines: [] };
-    } else if (current) {
-      current.lines.push(line);
-    }
-  }
-  if (current) jobs.push(current);
-  return jobs.map((job) => ({ name: job.name, body: job.lines.join("\n") }));
-}
-
-// A `key:` block's entries as trimmed lines, the inline form included. Null
-// when the key is absent, which callers distinguish from an empty block.
-// Comment lines are dropped, so a note inside a block is not an entry.
-function blockEntries(block: Block | null) {
-  if (block === null) return null;
-  return [block.inline, ...block.body.split("\n").map((line) => line.trim())].filter(
-    (entry) => entry !== "" && !entry.startsWith("#"),
-  );
-}
-
 // Every `uses:` line in a workflow, wherever it sits: a step's action, or a
 // job's call into a reusable workflow (no leading `-`). `value` is the
 // reference before any trailing comment; `comment` is what follows `#`.
@@ -115,8 +68,6 @@ function usesLines(source: string) {
   return [...source.matchAll(/^\s*-?\s*uses:\s*(\S+)(?:\s+#\s*(.+?))?\s*$/gm)]
     .map(([, value, comment]) => ({ value, comment }));
 }
-
-const withoutComment = (text: string) => text.replace(/\s*#.*$/, "").trim();
 
 // A job's lines split into its steps, each starting at a `- ` six spaces in.
 function jobSteps(jobBody: string) {

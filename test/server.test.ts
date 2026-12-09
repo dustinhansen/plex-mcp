@@ -411,7 +411,7 @@ test("server.json lists the npm package and the image at package.json's version"
 test("the image's URL template carries the path secret and only its own variables", () => {
   const oci = ociPackage(manifest());
   assert.equal(oci.transport.type, "streamable-http");
-  assert.match(oci.transport.url, /\{MCP_PATH_SECRET\}/);
+  assert.match(oci.transport.url, /\{PLEX_MCP_PATH_SECRET\}/);
   const names = new Set(oci.environmentVariables.map((v) => v.name));
   for (const [, variable] of oci.transport.url.matchAll(/\{([^}]+)\}/g)) assert.ok(names.has(variable), `{${variable}} is not one of the package's environment variables`);
 });
@@ -471,35 +471,39 @@ test("CLI version stays in sync with package.json", () => {
 test("HTTP CLI refuses to start without its path secret", () => {
   const child = spawnSync(process.execPath, [indexPath], {
     encoding: "utf8",
-    env: { ...process.env, PLEX_URL: "http://plex.test:32400", PLEX_TOKEN: "tok", MCP_TRANSPORT: "http", MCP_PATH_SECRET: "", MCP_ALLOW_NO_AUTH: "" },
+    env: { ...process.env, PLEX_URL: "http://plex.test:32400", PLEX_TOKEN: "tok", MCP_TRANSPORT: "http", PLEX_MCP_PATH_SECRET: "", MCP_PATH_SECRET: "", MCP_ALLOW_NO_AUTH: "" },
   });
   assert.equal(child.status, 1);
-  assert.match(child.stderr, /MCP_PATH_SECRET is required in http mode/);
+  assert.equal(child.stderr.trim().split("\n").length, 1, child.stderr);
+  assert.match(child.stderr, /^PLEX_MCP_PATH_SECRET is required in http mode/);
 });
 
-/** Run the CLI in http mode with `secret` as MCP_PATH_SECRET, expecting it to
- *  refuse before it listens. */
-function refusedSecret(secret: string) {
-  const child = spawnSync(process.execPath, [indexPath], { encoding: "utf8", env: cliEnv({ MCP_PATH_SECRET: secret }) });
+/** The fixed line a bad path secret is refused with. The whole line is fixed,
+ *  which shows the value is absent even for the secret "1", a substring of the
+ *  "16" the line has to name. */
+const badSecretLine = "PLEX_MCP_PATH_SECRET must be at least 16 characters of letters, digits, -, _, . or ~ (openssl rand -hex 32 makes one)";
+
+/** The line that names the deprecated variable's replacement. */
+const deprecationLine = "MCP_PATH_SECRET is deprecated. Set PLEX_MCP_PATH_SECRET instead, which takes the same value.";
+
+/** Run the CLI in http mode with `env`, expecting it to refuse before it
+ *  listens, and return its stderr lines. */
+function refusedStart(env: NodeJS.ProcessEnv) {
+  const child = spawnSync(process.execPath, [indexPath], { encoding: "utf8", env });
   assert.equal(child.status, 1);
-  const lines = child.stderr.trim().split("\n");
-  assert.equal(lines.length, 1, child.stderr);
-  // The whole line is fixed, which shows the value is absent even for the
-  // secret "1", a substring of the "16" the line has to name.
-  assert.equal(lines[0], "MCP_PATH_SECRET must be at least 16 characters of letters, digits, -, _, . or ~ (openssl rand -hex 32 makes one)");
-  return lines[0];
+  return child.stderr.trim().split("\n");
 }
 
 test("HTTP CLI refuses a path secret shorter than 16 characters, without printing it", () => {
-  const line = refusedSecret("1");
-  assert.match(line, /MCP_PATH_SECRET/);
-  assert.match(line, /at least 16 characters/);
+  assert.deepEqual(refusedStart(cliEnv({ PLEX_MCP_PATH_SECRET: "1" })), [badSecretLine]);
 });
 
 test("HTTP CLI refuses a path secret holding a character outside the path-safe set", () => {
-  const line = refusedSecret("abcdefghij/klmnopqrs");
-  assert.match(line, /MCP_PATH_SECRET/);
-  assert.match(line, /letters, digits, -, _, \. or ~/);
+  assert.deepEqual(refusedStart(cliEnv({ PLEX_MCP_PATH_SECRET: "abcdefghij/klmnopqrs" })), [badSecretLine]);
+});
+
+test("HTTP CLI refuses a bad secret in the deprecated MCP_PATH_SECRET under the new name, without printing it", () => {
+  assert.deepEqual(refusedStart(cliEnv({ PLEX_MCP_PATH_SECRET: "", MCP_PATH_SECRET: "1" })), [deprecationLine, badSecretLine]);
 });
 
 /** Start the CLI with `env` and resolve once its stderr matches `pattern`,
@@ -542,14 +546,14 @@ async function cliStartup(env: NodeJS.ProcessEnv, pattern: RegExp) {
 const pathSecret = "0123456789abcdef".repeat(4);
 
 const cliEnv = (overrides: Record<string, string> = {}) => {
-  const env: NodeJS.ProcessEnv = { ...process.env, PLEX_URL: "http://plex.test:32400", PLEX_TOKEN: "tok", MCP_TRANSPORT: "http", MCP_PATH_SECRET: pathSecret, MCP_ALLOW_NO_AUTH: "" };
-  for (const name of ["PORT", "MCP_HOST", "HOST", "PLEX_READ_ONLY", "PLEX_ALLOW_PLAYBACK", "TAUTULLI_URL", "TAUTULLI_API_KEY"]) delete env[name];
+  const env: NodeJS.ProcessEnv = { ...process.env, PLEX_URL: "http://plex.test:32400", PLEX_TOKEN: "tok", MCP_TRANSPORT: "http", PLEX_MCP_PATH_SECRET: pathSecret, MCP_ALLOW_NO_AUTH: "" };
+  for (const name of ["MCP_PATH_SECRET", "PORT", "MCP_HOST", "HOST", "PLEX_READ_ONLY", "PLEX_ALLOW_PLAYBACK", "TAUTULLI_URL", "TAUTULLI_API_KEY"]) delete env[name];
   return Object.assign(env, overrides);
 };
 
 /** The http-mode listening line with a path secret set. It names where the
  *  secret goes in the URL, never the secret itself. */
-const listeningLine = /listening on http:\/\/(.+):(\d+)\/<MCP_PATH_SECRET>\/mcp: /;
+const listeningLine = /listening on http:\/\/(.+):(\d+)\/<PLEX_MCP_PATH_SECRET>\/mcp: /;
 
 /** Start the CLI in http mode and read the address its listening line reports.
  *  `PORT`, `MCP_HOST` and `HOST` are unset unless `overrides` names them. */
@@ -566,32 +570,68 @@ test("HTTP CLI starts with a 64-character hex path secret", async () => {
  *  line split across stderr chunks is never read half-written. */
 const wholeListeningLine = /(listening on [^\n]*)\n/;
 
-test("HTTP CLI's listening line names the secret's place in the path and never its value, and that path serves MCP", async () => {
-  const cli = await runningCli(cliEnv({ PORT: "0" }), wholeListeningLine);
+/** POST an MCP initialize to `path` on the server at `host`:`port` and return
+ *  the response status. */
+async function initializeStatus(host: string, port: string, path: string) {
+  const response = await fetch(`http://${host}:${port}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } } }),
+  });
+  await response.body?.cancel();
+  return response.status;
+}
+
+/** Start the CLI with `env`, wait for its listening line, and hand `check` the
+ *  stderr up to that line and the address it names. */
+async function withListening(env: NodeJS.ProcessEnv, check: (stderr: string[], host: string, port: string) => Promise<void>) {
+  const cli = await runningCli(env, /^([\s\S]*listening on [^\n]*)\n/);
   try {
-    const [, line] = cli.match;
-    const [, host, port] = line.match(listeningLine) ?? assert.fail(`unexpected listening line: ${line}`);
-    assert.doesNotMatch(line, /UNAUTHENTICATED/);
-    assert.equal(line.includes(pathSecret), false);
-    const initialize = (path: string) => fetch(`http://${host}:${port}${path}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } } }),
-    });
-    const served = await initialize(`/${pathSecret}/mcp`);
-    assert.equal(served.status, 200);
-    await served.body?.cancel();
-    const bare = await initialize("/mcp");
-    assert.equal(bare.status, 404);
-    await bare.body?.cancel();
+    const stderr = cli.match[1].split("\n");
+    const [, host, port] = stderr.at(-1)!.match(listeningLine) ?? assert.fail(`unexpected listening line: ${stderr.at(-1)}`);
+    await check(stderr, host, port);
   } finally {
     cli.child.kill();
     await cli.exited;
   }
+}
+
+test("HTTP CLI's listening line names the secret's place in the path and never its value, and that path serves MCP", async () => {
+  await withListening(cliEnv({ PORT: "0" }), async (stderr, host, port) => {
+    const line = stderr.at(-1)!;
+    assert.doesNotMatch(line, /UNAUTHENTICATED/);
+    assert.equal(line.includes(pathSecret), false);
+    assert.equal(await initializeStatus(host, port, `/${pathSecret}/mcp`), 200);
+    assert.equal(await initializeStatus(host, port, "/mcp"), 404);
+  });
+});
+
+test("HTTP CLI serves PLEX_MCP_PATH_SECRET alone with no deprecation line", async () => {
+  await withListening(cliEnv({ PORT: "0" }), async (stderr, host, port) => {
+    assert.equal(stderr.length, 1, stderr.join("\n"));
+    assert.equal(await initializeStatus(host, port, `/${pathSecret}/mcp`), 200);
+  });
+});
+
+test("HTTP CLI serves the deprecated MCP_PATH_SECRET alone, with 1 line naming its replacement and no value", async () => {
+  await withListening(cliEnv({ PORT: "0", PLEX_MCP_PATH_SECRET: "", MCP_PATH_SECRET: pathSecret }), async (stderr, host, port) => {
+    assert.deepEqual(stderr.slice(0, -1), [deprecationLine]);
+    assert.equal(stderr.join("\n").includes(pathSecret), false);
+    assert.equal(await initializeStatus(host, port, `/${pathSecret}/mcp`), 200);
+  });
+});
+
+test("HTTP CLI uses PLEX_MCP_PATH_SECRET when both names are set to different values", async () => {
+  const oldSecret = "fedcba9876543210".repeat(4);
+  await withListening(cliEnv({ PORT: "0", MCP_PATH_SECRET: oldSecret }), async (stderr, host, port) => {
+    assert.equal(stderr.length, 1, stderr.join("\n"));
+    assert.equal(await initializeStatus(host, port, `/${pathSecret}/mcp`), 200);
+    assert.equal(await initializeStatus(host, port, `/${oldSecret}/mcp`), 404);
+  });
 });
 
 test("HTTP CLI's listening line names /mcp and says UNAUTHENTICATED with MCP_ALLOW_NO_AUTH=1", async () => {
-  const [, line] = await cliStartup(cliEnv({ PORT: "0", MCP_PATH_SECRET: "", MCP_ALLOW_NO_AUTH: "1" }), wholeListeningLine);
+  const [, line] = await cliStartup(cliEnv({ PORT: "0", PLEX_MCP_PATH_SECRET: "", MCP_ALLOW_NO_AUTH: "1" }), wholeListeningLine);
   assert.match(line, /^listening on http:\/\/.+:\d+\/mcp: \d+ tools\. UNAUTHENTICATED \(MCP_ALLOW_NO_AUTH=1\)$/);
 });
 

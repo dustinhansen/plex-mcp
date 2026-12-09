@@ -97,7 +97,7 @@ test("no .env block in the tracked Markdown runs a command or comments after a v
 
 test("the docs' .env blocks are found, so the .env-block check has something to check", () => {
   for (const path of ["README.md", "docs/docker.md"]) {
-    assert.ok(envBlockLines(path, read(path)).some((hit) => hit.text.startsWith("MCP_PATH_SECRET=")), path);
+    assert.ok(envBlockLines(path, read(path)).some((hit) => hit.text.startsWith("PLEX_MCP_PATH_SECRET=")), path);
   }
 });
 
@@ -118,7 +118,7 @@ test("the README table yields the variables, with the 3 the image needs marked r
   const rows = envTableRows(read("README.md"));
   assert.ok(rows.some((row) => row.names.includes("TAUTULLI_API_KEY")));
   const required = rows.filter((row) => row.required.toLowerCase() !== "no").flatMap((row) => row.names).sort();
-  assert.deepEqual(required, ["MCP_PATH_SECRET", "PLEX_TOKEN", "PLEX_URL"]);
+  assert.deepEqual(required, ["PLEX_MCP_PATH_SECRET", "PLEX_TOKEN", "PLEX_URL"]);
 });
 
 test("every label an issue form applies is created by publishing.md, or ships with GitHub and isn't deleted there", () => {

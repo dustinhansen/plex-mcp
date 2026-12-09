@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import {
   checkEnvExample,
   checkIssueFormLabels,
+  checkPublisherPin,
   checkReleaseCall,
   checkTypeScriptOnly,
   descriptions,
@@ -135,4 +136,11 @@ test("every label an issue form applies is created by publishing.md, or ships wi
 // called jobs ask for.
 test("release.yml calls the kit's release workflow at the installed version", () => {
   assert.deepEqual(checkReleaseCall({ root }), []);
+});
+
+// The server-json job validates server.json with the mcp-publisher download the
+// kit's release workflow publishes with, so a pull request is checked by the
+// same release of the registry's rules that the release will meet.
+test("the server-json job downloads the mcp-publisher the kit's release workflow publishes with", () => {
+  assert.deepEqual(checkPublisherPin({ root }), []);
 });

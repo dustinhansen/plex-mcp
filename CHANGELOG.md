@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.10.2 — 2026-12-08
+
 - Releases now run through mcp-kit's release workflow, which `release.yml`
   calls once CI passes, so the image's build provenance is signed by that
   workflow rather than this repository's. From this release on, verify the

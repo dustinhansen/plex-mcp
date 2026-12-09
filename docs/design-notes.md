@@ -203,10 +203,11 @@ release edits the file. I also rejected a check only inside `release.yml`,
 because it would run for the first time during the first release, and from
 then on it would fail only after the version was already tagged. The job's
 download URL and SHA-256 are the ones in mcp-kit's `server-release.yml` at the
-version `release.yml` pins. The kit's npm package doesn't ship that file, so
-no test here can compare the two, and when I move the kit pin I check them by
-hand. The cost is 1 call to the registry per CI run, and while the
-registry is down the check fails until someone re-runs it.
+version `release.yml` pins. The kit exports that download, and `npm test`
+compares the job's copy with it, so moving the kit pin to a release with a new
+`mcp-publisher` fails the tests until the job moves too. The cost is 1 call to
+the registry per CI run, and while the registry is down the check fails until
+someone re-runs it.
 
 ## Public history
 

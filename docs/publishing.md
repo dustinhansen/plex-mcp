@@ -34,6 +34,16 @@ then, and I couldn't find anything from npm on whether provenance survives
 approval. `0.9.1-rc.1` showed that it does, and `release.yml` didn't change
 between that RC and 0.10.0.
 
+0.10.2 goes out final with no RC, even though it's the first release through
+mcp-kit's release workflow and that publishing path is unproven. An RC skips
+the `registry` job, so it can prove only the npm and image half, and a final
+release would still have to run the rest. I accepted the risk because npm keeps
+the version staged until I approve it, and reverting the switch to mcp-kit's
+workflow puts back the `release.yml` that released 0.10.1. The image is the
+one part that goes live without my approval, and it runs the same code as
+0.10.1, since nothing in `index.ts`, `lib/`, the Dockerfile or the runtime
+dependencies changed between the two.
+
 ## Every release
 
 ### 1. Bump the version in a PR, then merge it

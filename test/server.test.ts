@@ -468,23 +468,23 @@ test("CLI version stays in sync with package.json", () => {
   assert.equal(output.trim(), pkg.version);
 });
 
+/** The start of the line http mode is refused with when it has no path secret. */
+const missingSecretPattern = /^PLEX_MCP_PATH_SECRET is required in http mode/;
+
 test("HTTP CLI refuses to start without its path secret", () => {
   const child = spawnSync(process.execPath, [indexPath], {
     encoding: "utf8",
-    env: { ...process.env, PLEX_URL: "http://plex.test:32400", PLEX_TOKEN: "tok", MCP_TRANSPORT: "http", PLEX_MCP_PATH_SECRET: "", MCP_PATH_SECRET: "", MCP_ALLOW_NO_AUTH: "" },
+    env: { ...process.env, PLEX_URL: "http://plex.test:32400", PLEX_TOKEN: "tok", MCP_TRANSPORT: "http", PLEX_MCP_PATH_SECRET: "", MCP_ALLOW_NO_AUTH: "" },
   });
   assert.equal(child.status, 1);
   assert.equal(child.stderr.trim().split("\n").length, 1, child.stderr);
-  assert.match(child.stderr, /^PLEX_MCP_PATH_SECRET is required in http mode/);
+  assert.match(child.stderr, missingSecretPattern);
 });
 
 /** The fixed line a bad path secret is refused with. The whole line is fixed,
  *  which shows the value is absent even for the secret "1", a substring of the
  *  "16" the line has to name. */
 const badSecretLine = "PLEX_MCP_PATH_SECRET must be at least 16 characters of letters, digits, -, _, . or ~ (openssl rand -hex 32 makes one)";
-
-/** The line that names the deprecated variable's replacement. */
-const deprecationLine = "MCP_PATH_SECRET is deprecated. Set PLEX_MCP_PATH_SECRET instead, which takes the same value.";
 
 /** Run the CLI in http mode with `env`, expecting it to refuse before it
  *  listens, and return its stderr lines. */
@@ -502,8 +502,11 @@ test("HTTP CLI refuses a path secret holding a character outside the path-safe s
   assert.deepEqual(refusedStart(cliEnv({ PLEX_MCP_PATH_SECRET: "abcdefghij/klmnopqrs" })), [badSecretLine]);
 });
 
-test("HTTP CLI refuses a bad secret in the deprecated MCP_PATH_SECRET under the new name, without printing it", () => {
-  assert.deepEqual(refusedStart(cliEnv({ PLEX_MCP_PATH_SECRET: "", MCP_PATH_SECRET: "1" })), [deprecationLine, badSecretLine]);
+test("HTTP CLI ignores the old MCP_PATH_SECRET and refuses to start without PLEX_MCP_PATH_SECRET, without printing the value", () => {
+  const lines = refusedStart(cliEnv({ PLEX_MCP_PATH_SECRET: "", MCP_PATH_SECRET: pathSecret }));
+  assert.equal(lines.length, 1, lines.join("\n"));
+  assert.match(lines[0], missingSecretPattern);
+  assert.equal(lines[0].includes(pathSecret), false);
 });
 
 /** Start the CLI with `env` and resolve once its stderr matches `pattern`,
@@ -547,7 +550,7 @@ const pathSecret = "0123456789abcdef".repeat(4);
 
 const cliEnv = (overrides: Record<string, string> = {}) => {
   const env: NodeJS.ProcessEnv = { ...process.env, PLEX_URL: "http://plex.test:32400", PLEX_TOKEN: "tok", MCP_TRANSPORT: "http", PLEX_MCP_PATH_SECRET: pathSecret, MCP_ALLOW_NO_AUTH: "" };
-  for (const name of ["MCP_PATH_SECRET", "PORT", "MCP_HOST", "HOST", "PLEX_READ_ONLY", "PLEX_ALLOW_PLAYBACK", "TAUTULLI_URL", "TAUTULLI_API_KEY"]) delete env[name];
+  for (const name of ["PORT", "MCP_HOST", "HOST", "PLEX_READ_ONLY", "PLEX_ALLOW_PLAYBACK", "TAUTULLI_URL", "TAUTULLI_API_KEY"]) delete env[name];
   return Object.assign(env, overrides);
 };
 
@@ -603,30 +606,6 @@ test("HTTP CLI's listening line names the secret's place in the path and never i
     assert.equal(line.includes(pathSecret), false);
     assert.equal(await initializeStatus(host, port, `/${pathSecret}/mcp`), 200);
     assert.equal(await initializeStatus(host, port, "/mcp"), 404);
-  });
-});
-
-test("HTTP CLI serves PLEX_MCP_PATH_SECRET alone with no deprecation line", async () => {
-  await withListening(cliEnv({ PORT: "0" }), async (stderr, host, port) => {
-    assert.equal(stderr.length, 1, stderr.join("\n"));
-    assert.equal(await initializeStatus(host, port, `/${pathSecret}/mcp`), 200);
-  });
-});
-
-test("HTTP CLI serves the deprecated MCP_PATH_SECRET alone, with 1 line naming its replacement and no value", async () => {
-  await withListening(cliEnv({ PORT: "0", PLEX_MCP_PATH_SECRET: "", MCP_PATH_SECRET: pathSecret }), async (stderr, host, port) => {
-    assert.deepEqual(stderr.slice(0, -1), [deprecationLine]);
-    assert.equal(stderr.join("\n").includes(pathSecret), false);
-    assert.equal(await initializeStatus(host, port, `/${pathSecret}/mcp`), 200);
-  });
-});
-
-test("HTTP CLI uses PLEX_MCP_PATH_SECRET when both names are set to different values", async () => {
-  const oldSecret = "fedcba9876543210".repeat(4);
-  await withListening(cliEnv({ PORT: "0", MCP_PATH_SECRET: oldSecret }), async (stderr, host, port) => {
-    assert.equal(stderr.length, 1, stderr.join("\n"));
-    assert.equal(await initializeStatus(host, port, `/${pathSecret}/mcp`), 200);
-    assert.equal(await initializeStatus(host, port, `/${oldSecret}/mcp`), 404);
   });
 });
 

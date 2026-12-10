@@ -276,7 +276,7 @@ that are unreachable from untrusted networks).
 | `MCP_TRANSPORT` | no | `stdio` (default) or `http` (any other value is refused at startup) |
 | `PORT` | no | HTTP listen port, an integer from 0 to 65535 (default 8627) |
 | `MCP_HOST` | no | HTTP listen address (default `127.0.0.1`, or `0.0.0.0` in the image) |
-| `PLEX_MCP_PATH_SECRET` | http mode | capability-URL secret, required in http mode (at least 16 characters of letters, digits, `-`, `_`, `.` or `~`). `MCP_PATH_SECRET` is the deprecated name. The server reads it only when this one is unset or empty, and logs 1 line at startup when it does |
+| `PLEX_MCP_PATH_SECRET` | http mode | capability-URL secret, required in http mode (at least 16 characters of letters, digits, `-`, `_`, `.` or `~`) |
 | `MCP_ALLOW_NO_AUTH` | no | `1` to run http mode without a secret (trusted networks only) |
 | `PLEX_ALLOW_PLAYBACK` | no | `1` registers `list_clients` / `play_item` |
 | `PLEX_READ_ONLY` | no | `1` registers no write or playback tools, whatever `PLEX_ALLOW_PLAYBACK` says (`0`, empty or unset registers them) |
@@ -612,17 +612,15 @@ another, set `PORT`.
 ### Path secret name
 
 The path secret is `PLEX_MCP_PATH_SECRET`, prefixed with the server's name. We
-made this decision because a generic name like `MCP_PATH_SECRET` collides as
-soon as you run plex-mcp in one compose stack with another MCP server that
-reads the same name. A stack that hands its containers secrets by bare name
-can then hold only 1 value for both servers.
+made this decision because a generic name collides as soon as you run
+plex-mcp in one compose stack with another MCP server that reads the same
+name. A stack that hands its containers secrets by bare name can then hold
+only 1 value for both servers.
 
-`MCP_PATH_SECRET` still works. plex-mcp is on npm, in the container image and
-in the MCP registry, so dropping the old name would break running
-deployments on their next pull. If you set only the old name, the server
-starts as before and logs 1 line naming `PLEX_MCP_PATH_SECRET` as its
-replacement. If you set both, the new name wins. The old name goes away in a
-later breaking release, and the CHANGELOG will say which.
+The server reads no other name for the secret. If you set it under any other
+name, http mode refuses to start with an error that names
+`PLEX_MCP_PATH_SECRET`. With `MCP_ALLOW_NO_AUTH=1` set as well, it starts
+with no secret at all.
 
 ### Runtime
 

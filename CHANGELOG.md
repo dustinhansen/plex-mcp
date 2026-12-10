@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.12.0 — 2026-12-09
+
 - **Breaking:** the server no longer reads `MCP_PATH_SECRET`. Rename it to
   `PLEX_MCP_PATH_SECRET`, which takes the same value. In http mode with only
   the old name set, the server refuses to start with the error that names

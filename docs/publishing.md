@@ -34,6 +34,15 @@ then, and I couldn't find anything from npm on whether provenance survives
 approval. `0.9.1-rc.1` showed that it does, and `release.yml` didn't change
 between that RC and 0.10.0.
 
+A breaking change takes a minor bump too while plex-mcp is below 1.0, because
+there the minor is the number that says a release can break you, and a caret
+range such as `^0.11.1` won't pick it up. 0.12.0 is the example. It stops
+reading `MCP_PATH_SECRET`, which any server that never renamed it to
+`PLEX_MCP_PATH_SECRET` still depends on, so I rejected 0.11.2. I rejected an RC
+for it because the only change to the publishing path since 0.11.1 is which
+mcp-kit commit `release.yml` pins, and the old and new commits hold the same
+files, mcp-kit 0.8.0.
+
 0.10.2 goes out final with no RC, even though it's the first release through
 mcp-kit's release workflow and that publishing path is unproven. An RC skips
 the `registry` job, so it can prove only the npm and image half, and a final

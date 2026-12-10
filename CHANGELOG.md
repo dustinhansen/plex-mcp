@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- mcp-kit moved to `dustinhansen/mcp-kit`, and `release.yml` calls its
+  release workflow there, so this release's image is signed under the new
+  name. Verify it with `--signer-repo dustinhansen/mcp-kit`. Older images
+  from 0.10.2 on were signed before the move, so they still verify only with
+  `--signer-repo dustinhansen-homelab/mcp-kit`.
+
 ## 0.11.0 — 2026-12-09
 
 - The path secret is now `PLEX_MCP_PATH_SECRET`. `MCP_PATH_SECRET` still

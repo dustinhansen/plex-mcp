@@ -140,7 +140,7 @@ dependencies changed between the two.
 
       ```sh
       gh attestation verify "oci://ghcr.io/dustinhansen/plex-mcp:v$VERSION" --repo dustinhansen/plex-mcp \
-        --signer-repo dustinhansen-homelab/mcp-kit
+        --signer-repo dustinhansen/mcp-kit
       ```
 - [ ] The registry listing (final releases only):
 
@@ -248,7 +248,7 @@ cannot see.
   git switch --detach "v<version>"
   npm view "@dustinhansen/plex-mcp@<version>" version
   KIT=$(sed -n 's|.*/server-release\.yml@\([0-9a-f]\{40\}\).*|\1|p' .github/workflows/release.yml)
-  MCP=$(gh api "repos/dustinhansen-homelab/mcp-kit/contents/.github/workflows/server-release.yml?ref=$KIT" --jq .content \
+  MCP=$(gh api "repos/dustinhansen/mcp-kit/contents/.github/workflows/server-release.yml?ref=$KIT" --jq .content \
     | base64 --decode | sed -n 's|.*registry/releases/download/\(v[0-9.]*\)/mcp-publisher.*|\1|p')
   OSARCH="$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
   BIN=$(mktemp -d)

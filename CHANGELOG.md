@@ -2,19 +2,30 @@
 
 ## Unreleased
 
-- mcp-kit moved to `dustinhansen/mcp-kit`, and `release.yml` calls its
-  release workflow there, so this release's image is signed under the new
-  name. Verify it with `--signer-repo dustinhansen/mcp-kit`. Older images
-  from 0.10.2 on were signed before the move, so they still verify only with
-  `--signer-repo dustinhansen-homelab/mcp-kit`.
+- **Breaking:** the server no longer reads `MCP_PATH_SECRET`. Rename it to
+  `PLEX_MCP_PATH_SECRET`, which takes the same value. In http mode with only
+  the old name set, the server refuses to start with the error that names
+  `PLEX_MCP_PATH_SECRET`. With `MCP_ALLOW_NO_AUTH=1` as well, it starts with
+  no secret at all, so rename it before you upgrade.
 
-## 0.11.0 — 2026-12-09
+## 0.11.1 — 2026-12-09
 
 - The path secret is now `PLEX_MCP_PATH_SECRET`. `MCP_PATH_SECRET` still
   works when the new name is unset or empty, and logs a line at startup
   naming its replacement. It is deprecated and goes away in a later breaking
   release. The startup errors and the listening line name the new variable,
   and so do the registry entry's endpoint URL and environment variable.
+- mcp-kit moved to `dustinhansen/mcp-kit`, and `release.yml` calls its
+  release workflow there, so this release's image is signed under the new
+  name. Verify it with `--signer-repo dustinhansen/mcp-kit`. The 0.10.2
+  image was signed before the move, so it still verifies only with
+  `--signer-repo dustinhansen-homelab/mcp-kit`.
+
+## 0.11.0 — 2026-12-09
+
+- Tagged but never published, because its release run couldn't find
+  mcp-kit's release workflow at the kit's old path. Use 0.11.1, which carries
+  the same changes.
 
 ## 0.10.2 — 2026-12-08
 

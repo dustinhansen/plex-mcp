@@ -279,6 +279,16 @@ cannot see.
   `npm` job would fail again. The job's error names the cause. The usual ones
   are an npm version nobody approved yet, and an image GHCR still serves only
   to signed-in users, fixed on the package's settings page.
+- **The run failed before any job started**, so nothing published, as when
+  Actions can't find the reusable release workflow. Delete the GitHub release,
+  so the releases page doesn't list a version npm and GHCR never got. Fix the
+  cause on `main`, and release the next patch version through this checklist.
+  The tag can't be reused, because the tag ruleset stops a `v*` tag from being
+  moved or deleted, and I won't turn the ruleset off to reuse one ("Releases
+  and tags" below says why). Keep the dead version's CHANGELOG heading so its
+  tag still has an entry, move its entries under the new version, and leave
+  one line saying it was tagged but never published. 0.11.0 is the example,
+  released as 0.11.1.
 - **A staged version is wrong**, such as the wrong dist-tag or a broken
   build. Reject it before anyone approves it. npm asks for 2FA:
 

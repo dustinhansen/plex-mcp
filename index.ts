@@ -21,8 +21,6 @@
  *                    request path containing it is served as /mcp (for public
  *                    proxies). It is the only auth on a write-capable endpoint.
  *                    At least 16 characters of letters, digits, -, _, . or ~.
- *                    MCP_PATH_SECRET is the deprecated name, read when
- *                    PLEX_MCP_PATH_SECRET is unset or empty
  *   MCP_ALLOW_NO_AUTH=1  explicit opt-out of that requirement. Only safe when
  *                    the listener is not reachable from an untrusted network
  *   PLEX_ALLOW_PLAYBACK=1  register list_clients / play_item (off by default)
@@ -119,14 +117,7 @@ const options: ServerOptions = {
 };
 const surface = options.readOnly ? " (read-only)" : "";
 if (mode === "http") {
-  // PLEX_MCP_PATH_SECRET wins, and MCP_PATH_SECRET is the deprecated
-  // fallback. The warning names the replacement and leaves the value out.
-  const prefixedSecret = process.env.PLEX_MCP_PATH_SECRET || undefined;
-  const deprecatedSecret = process.env.MCP_PATH_SECRET || undefined;
-  const pathSecret = prefixedSecret ?? deprecatedSecret;
-  if (!prefixedSecret && deprecatedSecret) {
-    console.error("MCP_PATH_SECRET is deprecated. Set PLEX_MCP_PATH_SECRET instead, which takes the same value.");
-  }
+  const pathSecret = process.env.PLEX_MCP_PATH_SECRET || undefined;
   // Refuse to serve write-capable tools with no auth. A missing env var must
   // fail loudly rather than silently publishing an open endpoint.
   if (!pathSecret && process.env.MCP_ALLOW_NO_AUTH !== "1") {

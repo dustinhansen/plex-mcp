@@ -14,9 +14,8 @@
 // the installed kit version. The rest of this file is ci.yml's own shape: the
 // check names a ruleset waits on, and the registry validation every pull
 // request runs. Those checks find blocks, jobs and comments with the kit's own
-// readers, so they see ci.yml's structure as the kit's checks do. Steps and
-// uses: lines are read here, because the kit does not export its readers
-// for them.
+// readers, so they see ci.yml's structure, its steps and its uses: lines as
+// the kit's checks do.
 //
 // Each of this file's own checks, and each allowlist, is asserted to hold over
 // the real tree and shown to fail on a mutation of the real files, so a sweep
@@ -35,10 +34,13 @@ import {
   jobBlocks,
   secretViolations,
   SERVER_RELEASE,
+  stepBlocks,
+  usesLines,
   writeScopeViolations,
   withoutComment,
   WORKFLOWS_DIR,
   type SecretGrant,
+  type Step,
   type Workflow,
   type WriteGrant,
 } from "@dustinhansen/mcp-kit";
@@ -59,31 +61,6 @@ function* eachWorkflow(dir: string) {
   for (const name of workflowFiles(dir)) {
     yield { name, source: readFileSync(join(dir, name), "utf8") };
   }
-}
-
-// Every `uses:` line in a workflow, wherever it sits: a step's action, or a
-// job's call into a reusable workflow (no leading `-`). `value` is the
-// reference before any trailing comment; `comment` is what follows `#`.
-function usesLines(source: string) {
-  return [...source.matchAll(/^\s*-?\s*uses:\s*(\S+)(?:\s+#\s*(.+?))?\s*$/gm)]
-    .map(([, value, comment]) => ({ value, comment }));
-}
-
-// A job's lines split into its steps, each starting at a `- ` six spaces in.
-function jobSteps(jobBody: string) {
-  const steps: string[][] = [];
-  let step: string[] | null = null;
-  for (const line of jobBody.split("\n")) {
-    if (/^ {6}- /.test(line)) {
-      step = [line];
-      steps.push(step);
-    } else if (step && (line.trim() === "" || line.trim().startsWith("#") || /^ {7,}/.test(line))) {
-      step.push(line);
-    } else {
-      step = null;
-    }
-  }
-  return steps;
 }
 
 // Every job-level write grant in the repository, as (workflow file, job,
@@ -170,10 +147,10 @@ function serverJsonViolations(dir: string) {
   const job = jobBlocks(source).find(({ name }) => name === "server-json");
   if (!job) return [`${CI} has no server-json job`];
 
-  const code = (step: string[]) => step.map(withoutComment).join("\n");
-  const validate = jobSteps(job.body).find((step) => code(step).includes(VALIDATE));
+  const code = (step: Step) => step.lines.map(withoutComment).join("\n");
+  const validate = stepBlocks(job).find((step) => code(step).includes(VALIDATE));
   if (!validate) return [`${CI} job "server-json" never runs mcp-publisher validate server.json`];
-  if (/^\s*(?:-\s+)?(?:if|continue-on-error)\s*:/m.test(code(validate))) {
+  if (/^\s*(?:if|continue-on-error)\s*:/m.test(code(validate))) {
     return [`${CI} job "server-json" lets its validate step be skipped or fail without failing the job`];
   }
   return [];

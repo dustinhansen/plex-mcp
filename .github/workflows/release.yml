@@ -32,7 +32,7 @@ jobs:
   # exactly what the called jobs ask for between them.
   release:
     needs: ci
-    uses: dustinhansen/mcp-kit/.github/workflows/server-release.yml@10440686e84af4256bbf4dfcd20ec392c0bd214c # v0.8.0
+    uses: dustinhansen/mcp-kit/.github/workflows/server-release.yml@baf9a3768ebf42dd90d04718f103e11f662b4252 # v0.8.0
     permissions:
       contents: read
       id-token: write

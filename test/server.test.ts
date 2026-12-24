@@ -34,7 +34,7 @@ async function protocol(options: ServerOptions = {}, fetchImpl: FetchLike = noNe
 }
 
 const BASE_TOOLS = [
-  "list_libraries", "list_media", "library_changes", "search", "get_item", "get_extras", "get_children", "person_credits", "library_stats", "similar_items", "random_pick", "get_watchlist", "continue_watching", "watch_history", "now_playing", "list_users", "set_watched", "rate_item", "manage_playlist", "manage_collection", "manage_watchlist", "scan_library",
+  "list_libraries", "list_media", "library_changes", "search", "get_item", "get_extras", "get_children", "person_credits", "library_stats", "similar_items", "random_pick", "get_watchlist", "continue_watching", "watch_history", "now_playing", "list_users", "set_watched", "rate_item", "manage_playlist", "manage_collection", "manage_watchlist", "scan_library", "refresh_metadata",
 ];
 
 // This is deliberately a protocol-level contract, rather than a view of the
@@ -62,6 +62,7 @@ const SCHEMA_CONTRACT: Record<string, ReturnType<typeof schema>> = {
   manage_collection: schema(["action", "collectionId", "title", "library", "kind", "ratingKeys"], ["action"], { ratingKeys: [] }),
   manage_watchlist: schema(["action", "ratingKeys"], ["action", "ratingKeys"]),
   scan_library: schema(["library", "path"], ["library"]),
+  refresh_metadata: schema(["ratingKeys"], ["ratingKeys"]),
   list_clients: schema([]),
   play_item: schema(["client", "ratingKey", "offsetMs"], ["client", "ratingKey"], { offsetMs: 0 }),
   tautulli_stats: schema(["days", "count"], [], { days: 30, count: 10 }),
@@ -92,7 +93,7 @@ const BOOLEANS = new Set(["detail", "playlist", "includeUserStats", "watched"]);
 // Ids are spliced into request paths, so each one is held to a run of digits.
 const PLEX_ID = { type: "string", pattern: "^\\d+$" };
 const IDS = new Set(["ratingKey", "playlistId", "collectionId"]);
-const ARRAYS: Record<string, Record<string, number>> = { fields: {}, "set_watched.ratingKeys": { minItems: 1, maxItems: 100 }, "manage_playlist.ratingKeys": { maxItems: 500 }, "manage_collection.ratingKeys": { maxItems: 500 }, "manage_watchlist.ratingKeys": { minItems: 1, maxItems: 100 } };
+const ARRAYS: Record<string, Record<string, number>> = { fields: {}, "set_watched.ratingKeys": { minItems: 1, maxItems: 100 }, "manage_playlist.ratingKeys": { maxItems: 500 }, "manage_collection.ratingKeys": { maxItems: 500 }, "manage_watchlist.ratingKeys": { minItems: 1, maxItems: 100 }, "refresh_metadata.ratingKeys": { minItems: 1, maxItems: 20 } };
 
 function assertSchemaConstraints(tool: Tool) {
   for (const [name, property] of Object.entries((tool.inputSchema.properties ?? {}) as Record<string, Record<string, unknown>>)) {
@@ -188,8 +189,8 @@ test("MCP tools: random_pick names detail's fields as examples and states no cap
 // Annotations are how a client tells a read from a write without parsing the
 // description. Absent keys default to the worst case (destructive, open-world),
 // so every tool states all four.
-const MUTATING_TOOLS = ["set_watched", "rate_item", "manage_playlist", "manage_collection", "manage_watchlist", "scan_library", "play_item"];
-const DESTRUCTIVE_TOOLS = ["manage_playlist", "manage_collection"];
+const MUTATING_TOOLS = ["set_watched", "rate_item", "manage_playlist", "manage_collection", "manage_watchlist", "scan_library", "refresh_metadata", "play_item"];
+const DESTRUCTIVE_TOOLS = ["manage_playlist", "manage_collection", "refresh_metadata"];
 // set_watched is left out: a repeat mark-watched sends Plex another scrobble.
 const IDEMPOTENT_WRITES = ["rate_item", "manage_watchlist"];
 
@@ -214,9 +215,9 @@ test("MCP protocol: every tool carries a title and all four annotations", async 
   }
 });
 
-const WRITE_TOOLS = ["set_watched", "rate_item", "manage_playlist", "manage_collection", "manage_watchlist", "scan_library"];
+const WRITE_TOOLS = ["set_watched", "rate_item", "manage_playlist", "manage_collection", "manage_watchlist", "scan_library", "refresh_metadata"];
 
-test("MCP protocol: readOnly lists no tool that writes, and the same build without it lists all six writes", async () => {
+test("MCP protocol: readOnly lists no tool that writes, and the same build without it lists all seven writes", async () => {
   for (const readOnly of [true, false]) {
     const p = await protocol({ readOnly, playback: true, tautulli: { call: async () => [] } });
     try {

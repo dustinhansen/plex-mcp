@@ -133,10 +133,11 @@ only auth on an endpoint with write tools.
 ## Security notes
 
 - The secret path is the **only** auth. Anything that can reach the endpoint
-  with it can read your library and make writes: mark watched, rate, edit
-  playlists and collections. In http mode the server refuses to start without
-  `PLEX_MCP_PATH_SECRET` (override with `MCP_ALLOW_NO_AUTH=1` only when the
-  listener is unreachable from untrusted networks).
+  with it can read your library and make writes: mark watched, rate,
+  refresh metadata, edit playlists and collections. In http mode the server
+  refuses to start without `PLEX_MCP_PATH_SECRET` (override with
+  `MCP_ALLOW_NO_AUTH=1` only when the listener is unreachable from untrusted
+  networks).
 - **Any reverse proxy that forwards all paths publishes every path**,
   including bare `/mcp`. That is why the secret is enforced in-process rather
   than left to the proxy: a proxy rule pointed at port 8627 forwards `/mcp`

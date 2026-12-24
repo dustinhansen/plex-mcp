@@ -355,7 +355,7 @@ if (tools.tautulli_stats) {
 } else console.log("skip tautulli (TAUTULLI_URL/TAUTULLI_API_KEY unset)");
 
 // --- reversible write round-trip ---
-const WRITES = ["set_watched", "rate_item", "manage_playlist", "manage_collection", "manage_watchlist", "scan_library"];
+const WRITES = ["set_watched", "rate_item", "manage_playlist", "manage_collection", "manage_watchlist", "scan_library", "refresh_metadata"];
 if (readOnly) {
   for (const name of [...WRITES, "list_clients", "play_item"]) assert.equal(tools[name], undefined, `read-only build registers ${name}`);
   console.log("skip writes (PLEX_READ_ONLY=1)");
@@ -468,6 +468,11 @@ if (readOnly) {
 
   // scan trigger. Harmless: Plex just re-reads its own folders
   await run("scan_library", { library: MOVIES }, (out) => assert.equal(out.scanning, MOVIES));
+
+  // refresh_metadata has no undo, since Plex may replace unlocked metadata, so
+  // only its refusal of an unknown key runs here
+  await assert.rejects(async () => tools.refresh_metadata.handler({ ratingKeys: ["999999999"] }), /Not in any library: 999999999/);
+  console.log("ok  refresh_metadata refuses an unknown key");
 }
 
 console.log("\nSMOKE PASSED");

@@ -33,7 +33,8 @@ summary and a `duration_ms` well under a normal full run.
   `test/build/mcp-kit.test.ts` runs them with this repo's paths, and a change
   to a check's rules goes to the kit, not here.
 - **Nothing mutates media.** No code path deletes, moves, renames or edits
-  media files or metadata. Every write names its targets explicitly. See the
+  media files, or sets a metadata field. `refresh_metadata` only asks Plex to
+  refresh the items it names. Every write names its targets explicitly. See the
   README's [Safety model](README.md#safety-model).
 - **Tests use `node:test` with an injected `fetch`.** No test framework and no
   mocking library. Code that reaches the network takes a `fetchImpl`, and tests

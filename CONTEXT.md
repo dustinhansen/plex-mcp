@@ -31,9 +31,10 @@ _Avoid_: analytics
 
 **Curate**:
 The write group: watched state, ratings, playlists, collections, the
-watchlist, scans.
+watchlist, scans, metadata refreshes.
 Registered unless **read-only mode** is on. Curation changes how media is
-organized and marked, never the media itself.
+organized and marked, never the media itself. A **metadata refresh** is the one
+write that can change how Plex describes it.
 _Avoid_: admin tools, edit tools
 
 **Playback**:
@@ -57,8 +58,9 @@ An operation that observes Plex state and changes nothing. Always available. No
 configuration removes reads.
 
 **Constrained write**:
-A write that can only affect targets the request names. Nothing in the surface
-writes to "everything matching a filter".
+A write that can only affect targets the request names and what they contain,
+such as a show's episodes. Nothing in the surface writes to "everything matching
+a filter".
 _Avoid_: bulk write, batch update
 
 **Explicit ratingKey targeting**:
@@ -78,9 +80,10 @@ capability is absent from the tool surface, not merely refused when called.
 _Avoid_: feature flag, permission
 
 **Media mutation**:
-Deleting, moving, renaming, or editing a media file or its metadata. The server
-performs none. Deleting a playlist or collection removes the grouping and is not
-a media mutation.
+Deleting, moving, renaming, or editing a media file, or setting one of its
+metadata fields. The server performs none. Deleting a playlist or collection
+removes the grouping and is not a media mutation. Neither is a **metadata
+refresh**, because Plex picks the values.
 
 **Echoed error body**:
 An upstream response body, or a message read from one, passed through to the
@@ -245,6 +248,12 @@ Asking Plex to re-read a library's files from disk so it notices additions and
 removals. It refreshes what Plex knows about the files. It never changes the
 files or re-fetches metadata.
 _Avoid_: refresh, reindex, sync
+
+**Metadata refresh**:
+Asking Plex to fetch a named item's metadata again and look for local extras
+and artwork beside its files. Plex can replace unlocked metadata. Refreshing a
+show can reach its seasons and episodes too.
+_Avoid_: scan, update, edit
 
 **Client**:
 A Plex player app that advertises itself to the server and can be told what to

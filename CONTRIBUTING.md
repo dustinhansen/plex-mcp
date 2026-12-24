@@ -48,7 +48,7 @@ Before you start, there are 2 constraints worth knowing:
 - **Runtime dependencies stay at 2** (`@modelcontextprotocol/sdk` and
   `zod`). A PR that adds a third needs to argue for it.
 - **Nothing may mutate media.** No code path deletes, moves, renames, or
-  edits media files or metadata. See the safety model in the
+  edits media files, or sets a metadata field. See the safety model in the
   [README](README.md#safety-model).
 
 ## Working on the code

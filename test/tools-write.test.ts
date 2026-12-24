@@ -221,3 +221,60 @@ test("manage_watchlist: a 404 for every key reads as not in any library, and a p
   failure = new Error("Plex 404 on /library/metadata/98,99");
   await assert.rejects(writeTools(c).manage_watchlist.handler({ action: "add", ratingKeys: ["98", "99"] }) as Promise<unknown>, (e: Error) => e === failure);
 });
+
+/** A client whose library holds keys 1, 2 and 3, and whose refresh fails on the
+ *  given one, counting from 1. */
+function refreshClient(failOn = 0) {
+  const c = fakeClient();
+  let refreshes = 0;
+  c.plex = async (path: string, params: Query = {}, options: PlexRequestOptions = {}) => {
+    c.calls.push({ path, params, options });
+    if (options.method === "PUT") {
+      if (++refreshes === failOn) throw new Error(`Plex 500 on ${path}`);
+      return {};
+    }
+    const asked = path.split("/").at(-1)!.split(",");
+    return { Metadata: ["1", "2", "3"].filter((key) => asked.includes(key)).map((key) => ({ ratingKey: key, title: `Item ${key}`, type: "movie" })) };
+  };
+  return c;
+}
+
+test("refresh_metadata sends one PUT per named item, each key once, and returns the titles", async () => {
+  const c = refreshClient();
+  assert.deepEqual(await writeTools(c).refresh_metadata.handler({ ratingKeys: ["2", "1", "2"] }),
+    { refreshing: [{ ratingKey: "2", title: "Item 2" }, { ratingKey: "1", title: "Item 1" }] });
+  assert.deepEqual(c.calls, [
+    { path: "/library/metadata/2,1", params: {}, options: {} },
+    { path: "/library/metadata/2/refresh", params: {}, options: { method: "PUT" } },
+    { path: "/library/metadata/1/refresh", params: {}, options: { method: "PUT" } },
+  ]);
+});
+
+test("refresh_metadata refuses the whole call, refreshing nothing, when a key is in no library", async () => {
+  const c = refreshClient();
+  await assert.rejects(async () => writeTools(c).refresh_metadata.handler({ ratingKeys: ["1", "98", "99"] }),
+    (e: Error) => e.message === "Not in any library: 98, 99");
+  assert.equal(c.calls.some((call) => call.options.method === "PUT"), false);
+});
+
+test("refresh_metadata: a 404 for every key reads as not in any library", async () => {
+  const c = { ...fakeClient(), plex: async () => { throw new UpstreamError("Plex", 404, "metadata lookup"); } } as unknown as PlexClient;
+  await assert.rejects(async () => writeTools(c).refresh_metadata.handler({ ratingKeys: ["98", "99"] }),
+    (e: Error) => e.message === "Not in any library: 98, 99");
+});
+
+test("refresh_metadata failing partway names the keys already sent", async () => {
+  const c = refreshClient(2);
+  await assert.rejects(async () => writeTools(c).refresh_metadata.handler({ ratingKeys: ["1", "2", "3"] }),
+    (e: Error) => e.message === "Plex 500 on /library/metadata/2/refresh. Already sent for refresh: 1.");
+  assert.equal(c.calls.filter((call) => call.options.method === "PUT").length, 2);
+});
+
+test("refresh_metadata takes 1 to 20 keys and says a refresh can replace unlocked metadata", () => {
+  const { inputSchema, description } = writeTools(fakeClient()).refresh_metadata;
+  const keys = (count: number) => Array.from({ length: count }, (_, index) => String(index + 1));
+  assert.equal(inputSchema.ratingKeys.safeParse(keys(20)).success, true);
+  assert.equal(inputSchema.ratingKeys.safeParse(keys(21)).success, false);
+  assert.equal(inputSchema.ratingKeys.safeParse([]).success, false);
+  assert.match(description, /can replace unlocked metadata/);
+});

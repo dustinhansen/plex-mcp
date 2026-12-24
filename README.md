@@ -9,7 +9,9 @@ It talks to Plex's HTTP API directly (no client library, 2 runtime
 dependencies), ships as an npm package and a Docker image, and is tested
 offline.
 
-Nothing in this server can delete, move, or modify media files or metadata.
+Nothing in this server can delete, move, or modify media files, or edit their
+metadata. The closest it gets is asking Plex to refresh the metadata of items
+you name.
 
 ## What you can ask
 
@@ -79,7 +81,7 @@ Use the server owner's admin token if you want every user's watch history.
 
 ## Tools
 
-The server registers 22 tools by default, and the optional ones below add up
+The server registers 23 tools by default, and the optional ones below add up
 to 4 more. Each tool declares a title and all 4 MCP annotations (read-only,
 destructive, idempotent, open-world). The spec tells clients to treat
 annotations as hints, so the [Safety model](#safety-model) rests on what the
@@ -134,6 +136,7 @@ Registered unless `PLEX_READ_ONLY=1`.
 | `manage_playlist` / `manage_collection` | Create, add, remove, delete. Deleting removes only the grouping, never media. |
 | `manage_watchlist` | Add movies and shows in the library to the server owner's plex.tv watchlist, or remove them (explicit ratingKeys only). |
 | `scan_library` | Trigger "Scan Library Files" for a section, optionally one folder. |
+| `refresh_metadata` | Trigger Plex's "Refresh Metadata" for up to 20 items (explicit ratingKeys only). Plex can replace unlocked metadata on them. |
 
 `manage_watchlist` resolves each ratingKey to the Plex GUID plex.tv identifies
 the item by. It takes movies and shows only, the kinds a Plex watchlist
@@ -163,8 +166,11 @@ release that reads the API key from a request header.
 ## Safety model
 
 - **No media mutations.** There is no code path that deletes, moves,
-  renames, or edits media files or metadata. Playlist/collection deletion
-  removes the grouping only.
+  renames, or edits media files, and none that sets a metadata field.
+  Playlist/collection deletion removes the grouping only. `refresh_metadata`
+  asks Plex to fetch an item's metadata again, and Plex can then replace a
+  poster, a summary or any other unlocked metadata on it. The tool passes no
+  values of its own.
 - **Writes are explicit.** Every write names its targets: items by ratingKey,
   a playlist or collection by id, and a library by title. A library scan can
   narrow to one folder. Creating a collection names its library too: several
@@ -447,6 +453,28 @@ ratingKey (adding one would need a plex.tv Discover search by title).
 The list itself lives on plex.tv, not on your server. It sits with the
 curation writes anyway, because it's the server owner's "I want to watch this"
 list.
+
+### Metadata refresh
+
+`refresh_metadata` sends a refresh only for the items you name, 20 at most in
+one call. We added it because Plex may not pick up extras or artwork you add
+beside an item it already knows until that item is refreshed, and
+`scan_library` never fetches metadata again. We refresh a movie every time
+we sort its extras, so this is an area we use heavily.
+
+Plex decides what to fetch, the same as when you pick Refresh Metadata in its
+menu (see the [Safety model](#safety-model)). It's meant to leave locked fields
+alone, but people on Plex's forums have reported locked fields changing anyway,
+so keep a copy of any artwork you'd hate to lose. Refreshing a show can refresh
+its seasons and episodes too. There's no way to refresh a whole library here,
+because one call could then replace the unlocked metadata on everything in it.
+
+We rejected a parameter on `scan_library`, because a scan promises to leave
+metadata alone. We rejected a separate script, because it only works from a
+machine that can reach the server, and an AI client usually can't run it. We
+also rejected hiding the tool behind an environment variable the way playback
+is, because Plex can already refresh metadata on its own schedule, and this only
+asks for it sooner. `PLEX_READ_ONLY=1` removes it along with every other write.
 
 ### Remote access
 

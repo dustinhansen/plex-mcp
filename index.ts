@@ -5,7 +5,7 @@
  * Full library intelligence + curation: browse/filter any media kind with
  * watched state everywhere, all-user watch history, person queries, stats,
  * and playlist/collection/watch-state/rating/watchlist writes. Nothing can delete,
- * move, or modify media files or metadata.
+ * move, or modify media files, or edit a metadata field.
  *
  * Usage: plex-mcp [login [--write <file>]]
  *

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- New `refresh_metadata` tool: asks Plex to refresh the metadata of up to 20
+  items by ratingKey, so extras or artwork added beside an existing item show
+  up. Plex can replace unlocked metadata on those items. The safety
+  model used to say nothing here modifies metadata. It now says no tool sets
+  a metadata field, and names the refresh as the one way metadata can change.
+  `PLEX_READ_ONLY=1` removes the tool with the other writes.
+
 ## 0.12.0 — 2026-12-09
 
 - **Breaking:** the server no longer reads `MCP_PATH_SECRET`. Rename it to

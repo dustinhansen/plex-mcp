@@ -1,5 +1,6 @@
-/** Curation writes + scan trigger. Nothing here can delete, move, or modify media
- *  files or metadata. Playlist/collection deletion never touches members. */
+/** Curation writes, plus the scan and refresh triggers. Nothing here can delete,
+ *  move, or modify media files, or edit a metadata field. Playlist/collection
+ *  deletion never touches members. */
 import { z } from "zod";
 import { IDENT, KIND_TYPE, libraryItemUri } from "./filters.js";
 import { libraryType } from "./format.js";
@@ -21,6 +22,15 @@ async function eachKey(keys: string[], changed: string, send: (key: string, inde
     }
     done.push(key);
   }
+}
+/** The named items by ratingKey, each once and in the order asked for. A key in
+ *  no library throws, so a write that starts here changes nothing. */
+async function namedItems(client: PlexClient, ratingKeys: readonly string[]) {
+  const keys = [...new Set(ratingKeys)];
+  const found = new Map((await fetchItems(client, keys)).map((item) => [String(item.ratingKey), item]));
+  const unknown = keys.filter((key) => !found.has(key));
+  need(!unknown.length, `Not in any library: ${unknown.join(", ")}`);
+  return new Map(keys.map((key) => [key, found.get(key)!]));
 }
 /** The collection kind each library type holds, keyed by Plex's section type. A
  *  music library's collections are of albums, the one music kind
@@ -211,11 +221,8 @@ export function writeTools(root: PlexClient) {
         ratingKeys: z.array(PLEX_ID).min(1).max(100),
       },
       handler: async ({ action, ratingKeys }) => {
-        const keys = [...new Set(ratingKeys)];
-        const found = await fetchItems(root, keys);
-        const byKey = new Map(found.map((item) => [String(item.ratingKey), item]));
-        const unknown = keys.filter((key) => !byKey.has(key));
-        need(!unknown.length, `Not in any library: ${unknown.join(", ")}`);
+        const byKey = await namedItems(root, ratingKeys);
+        const keys = [...byKey.keys()];
         const wrongKind = keys.filter((key) => !WATCHLIST_KINDS.has(byKey.get(key)!.type));
         need(!wrongKind.length, `Watchlists hold movies and shows only: ${wrongKind.join(", ")}`);
         // An item matched by a legacy agent, or not matched at all, has no plex.tv identity.
@@ -244,6 +251,31 @@ export function writeTools(root: PlexClient) {
         const section = await root.sectionByTitle(library);
         await root.plex(`/library/sections/${section.key}/refresh`, path ? { path } : {});
         return { scanning: section.title, path: path ?? null };
+      },
+    }),
+
+    refresh_metadata: defineTool({
+      title: "Refresh metadata",
+      // Destructive: a refresh can replace a poster or a summary nobody locked.
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      description:
+        "Trigger Plex's own 'Refresh Metadata' for specific items by ratingKey, " +
+        "for example so extras or artwork added next to an existing item show " +
+        "up. Plex fetches the item's metadata again and can replace unlocked " +
+        "metadata, artwork included. Refreshing a show can reach its seasons " +
+        "and episodes too. Every key is checked before anything is " +
+        "sent: one that is not in a library fails the whole call. If Plex fails " +
+        "partway, the error names the keys already sent. Refreshes can finish " +
+        "after the call returns. To find new or removed media files, use " +
+        "scan_library instead.",
+      inputSchema: {
+        ratingKeys: z.array(PLEX_ID).min(1).max(20),
+      },
+      handler: async ({ ratingKeys }) => {
+        const items = await namedItems(root, ratingKeys);
+        // One request per item, so a failure partway names what was already sent.
+        await eachKey([...items.keys()], "sent for refresh", (key) => root.plex(`/library/metadata/${key}/refresh`, {}, { method: "PUT" }));
+        return { refreshing: [...items].map(([ratingKey, { title }]) => ({ ratingKey, title })) };
       },
     }),
   };

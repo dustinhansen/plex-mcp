@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.13.0 — 2026-12-24
+
 - New `refresh_metadata` tool: asks Plex to refresh the metadata of up to 20
   items by ratingKey, so extras or artwork added beside an existing item show
   up. Plex can replace unlocked metadata on those items. The safety
